@@ -2,7 +2,7 @@
 
 D2R is an open-source dance rhythm game for the PlayStation 2, in the spirit of Dance Dance Revolution. It plays StepMania-format songs loaded from a USB drive and supports USB dance mats as well as regular PS2 controllers and controller-port dance mats. It is built with [PS2SDK](https://github.com/ps2dev/ps2sdk).
 
-> **Status:** early development. The repository currently builds a PS2 ELF that boots to a placeholder screen; gameplay is not implemented yet.
+> **Status:** early development. The repository currently builds a PS2 ELF with an embedded IOP boot stack that mounts a USB drive and shows a boot status screen; gameplay is not implemented yet.
 
 ## Prerequisites
 
@@ -10,6 +10,7 @@ D2R is an open-source dance rhythm game for the PlayStation 2, in the spirit of 
 - GNU make and a C toolchain on the host.
 - Python 3 to run the song converter and host tests; `ffmpeg` on `PATH` to convert OGG, MP3 or non-conforming WAV audio.
 - PCSX2 (`pcsx2-qt`) to run the ELF on a PC, or a real PS2 running PS2Link (or uLaunchELF for standalone ELFs).
+- `dosfstools` (`mkfs.vfat`) and a Python virtual environment for the PCSX2 end-to-end tests (see [Tests](#tests)).
 
 The PS2SDK makefiles read these environment variables:
 
@@ -28,6 +29,8 @@ make clean    # removes build output
 ```
 
 ## Run
+
+`d2r.elf` is self-contained: the IOP modules it needs (`iomanX`, `fileXio`, the USB mass-storage stack, `audsrv`) are embedded at build time, so no files next to the ELF are required. At boot the game resets the IOP, loads the module stack, waits for the USB drive and shows a boot status screen with the result of each module load and whether the USB drive is mounted (`USB mounted` or `No USB drive`).
 
 In PCSX2:
 
@@ -80,12 +83,46 @@ make test
 
 The converter tests cover WAV-only songs, sanitization, overwrite and atomic failure, error cases, and `ffmpeg` conversion. OGG/MP3 and non-conforming WAV tests use `ffmpeg` when it is installed and are skipped otherwise.
 
+### PCSX2 end-to-end test
+
+The end-to-end runner boots `d2r.elf` in PCSX2 with a generated FAT32 USB disk image, waits for the game's test-mode flag over PINE and checks the result file written back to the image.
+
+Prerequisites:
+
+- the ps2dev environment exported as above, with its `bin` directory on `PATH` (the runner uses `mips64r5900el-ps2-elf-nm` to find the test flag);
+- `mkfs.vfat` from `dosfstools`;
+- a graphical session (`WAYLAND_DISPLAY` or `DISPLAY` must be set; a short PCSX2 window appears while the test runs);
+- the Python test dependencies in `.venv`:
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt
+```
+
+Build and run:
+
+```sh
+make && make test-e2e
+```
+
+`make test-e2e` uses `.venv/bin/python` when it exists. The default scenario is `boot`: `D2R/TEST.TXT` in the USB image runs the `boot` scenario, which logs the module load results and USB state to `D2R/RESULT.TXT`; the test asserts every module loaded, `boot=ok` and `usb=mounted`. Extra scenario names can be passed to `python3 tools/e2e_test.py <scenario>`.
+
+Artifacts are kept under `build/e2e/<scenario>/`: `usb.img`, `gamecfg.ini`, `pcsx2.log` and `pcsx2.out`.
+
 ## Project layout
 
 ```
-Makefile                   PS2SDK build rules and host test target
-src/main.c                 Entry point and boot screen
+Makefile                   PS2SDK build rules and host/e2e test targets
+requirements-dev.txt       Python packages for the PCSX2 e2e tests
+src/ps2/main.c             Entry point and frame loop
+src/ps2/boot.c/.h          IOP reset, embedded modules, USB mount wait
+src/ps2/render.c/.h        gsKit init, font/arrow textures, text and boot screen
+src/ps2/font8x8.h          Public-domain 8x8 bitmap font data
+src/ps2/testmode.c/.h      TEST.TXT scenario runner and RESULT.TXT writer
 tools/convert_song.py      StepMania song folder converter
+tools/ps2img.py            FAT32 USB disk image builder/reader
+tools/pine.py              PINE client for reading EE memory from PCSX2
+tools/e2e_test.py          PCSX2 end-to-end test runner
 tests/test_convert_song.py Tests for the song converter
 ```
 

@@ -1,0 +1,5 @@
+# Host dependencies for the PCSX2 end-to-end tests (not needed for `make` or `make test`).
+# pyfatfs builds FAT images for the simulated USB drive; its `fs` dependency imports
+# pkg_resources, which setuptools 81 removed.
+pyfatfs
+setuptools<81

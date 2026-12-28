@@ -1,10 +1,21 @@
 EE_BIN  = d2r.elf
-EE_OBJS = src/main.o
-EE_LIBS = -ldebug
+
+IRX_MODULES = iomanX fileXio usbd bdm bdmfs_fatfs usbmass_bd audsrv
+IRX_DIR = $(PS2SDK)/iop/irx
+GEN_DIR = build/gen
+GEN_SRCS = $(addprefix $(GEN_DIR)/,$(addsuffix _irx.c,$(IRX_MODULES)))
+GEN_OBJS = $(GEN_SRCS:.c=.o)
+
+EE_OBJS = src/ps2/main.o src/ps2/boot.o src/ps2/render.o src/ps2/testmode.o $(GEN_OBJS)
+EE_INCS += -Isrc -I$(GSKIT)/include
+EE_LDFLAGS += -L$(GSKIT)/lib
 EE_CFLAGS += -Wall -Wextra
+EE_LIBS = -lgskit -ldmakit -lfileXio -lpatches -ldebug
+
+PYTHON_E2E := $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
 
 # Host-only targets must work without the PS2SDK environment.
-PS2_GOALS := all clean run reset emu
+PS2_GOALS := all run reset emu
 NEEDS_PS2SDK := $(if $(MAKECMDGOALS),$(filter $(PS2_GOALS),$(MAKECMDGOALS)),1)
 
 ifneq ($(NEEDS_PS2SDK),)
@@ -13,12 +24,12 @@ $(error PS2SDK is not set; export PS2DEV, PS2SDK and PATH as described in README
 endif
 endif
 
-.PHONY: all clean run reset emu test
+.PHONY: all clean run reset emu test test-e2e
 
 all: $(EE_BIN)
 
 clean:
-	rm -f $(EE_BIN) $(EE_OBJS)
+	rm -f $(EE_BIN) $(EE_OBJS) $(GEN_SRCS)
 
 run: $(EE_BIN)
 	ps2client execee host:$(EE_BIN)
@@ -32,7 +43,14 @@ emu: $(EE_BIN)
 test:
 	python3 -m unittest discover -s tests -t . -p 'test_*.py'
 
+test-e2e:
+	$(PYTHON_E2E) tools/e2e_test.py
+
 ifneq ($(NEEDS_PS2SDK),)
+$(GEN_DIR)/%_irx.c: $(IRX_DIR)/%.irx
+	@mkdir -p $(GEN_DIR)
+	$(PS2SDK)/bin/bin2c $< $@ $*_irx
+
 include $(PS2SDK)/samples/Makefile.pref
 include $(PS2SDK)/samples/Makefile.eeglobal
 endif
