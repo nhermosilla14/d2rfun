@@ -1,0 +1,22 @@
+# Build artifacts
+*.o
+*.elf
+*.irx
+*.erl
+*.a
+build/
+dist/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Local environment and secrets
+.env
+.env.*
+*.pem
+*.key
+*.p12
