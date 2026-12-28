@@ -92,6 +92,7 @@ make test
 `make test` builds and runs the C core tests under `tests/host/` with the host `cc` and then runs the Python unittest suite.
 
 - `tests/host/test_simfile.c` covers the simfile parser and beat-to-time mapping: metadata, `#MUSIC` basename, offset sign, BPM segments, stops, row counts, chords, skipped symbols, comments and CRLF, error codes and fixed limits.
+- `tests/host/test_gameplay.c` covers gameplay rules: judgement windows, names and scores, press handling (earliest-note priority, lane isolation, chords, ignored presses), miss marking with `max_out` draining, combo and max combo, the finish predicate, autoplay over a parsed fixture chart and a constructed chart, and reset on `gameplay_init`.
 - `tests/test_convert_song.py` covers the song converter: WAV-only songs, sanitization, overwrite and atomic failure, error cases, and `ffmpeg` conversion. OGG/MP3 and non-conforming WAV tests use `ffmpeg` when it is installed and are skipped otherwise.
 
 ### PCSX2 end-to-end test
@@ -141,11 +142,13 @@ src/ps2/font8x8.h          Public-domain 8x8 bitmap font data
 src/ps2/testmode.c/.h      TEST.TXT scenario runner, input injection and RESULT.TXT writer
 src/core/input.h           Semantic input bits shared by app and test mode
 src/core/simfile.c/.h      StepMania .sm parser, chart model and beat-to-time mapping
+src/core/gameplay.c/.h     Judgement windows, scoring, combo, session end and autoplay rules
 tools/convert_song.py      StepMania song folder converter
 tools/ps2img.py            FAT32 USB disk image builder/reader
 tools/pine.py              PINE client for reading EE memory from PCSX2
 tools/e2e_test.py          PCSX2 end-to-end test runner
 tests/host/test_simfile.c  Host tests for the simfile parser and timing
+tests/host/test_gameplay.c Host tests for judgement, scoring and session rules
 tests/test_convert_song.py Tests for the song converter
 ```
 

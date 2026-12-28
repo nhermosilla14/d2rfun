@@ -1,0 +1,710 @@
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "core/gameplay.h"
+#include "core/simfile.h"
+
+static int tests_run;
+static int failures;
+static const char *current_test;
+
+static void fail_check(const char *expr, int line)
+{
+    printf("FAIL [%s] line %d: %s\n", current_test, line, expr);
+    failures++;
+}
+
+#define CHECK(cond) \
+    do { \
+        if (!(cond)) { \
+            fail_check(#cond, __LINE__); \
+        } \
+    } while (0)
+
+#define CHECK_NEAR(actual, expected, eps) \
+    do { \
+        float _a = (actual); \
+        float _e = (expected); \
+        if (!(fabsf(_a - _e) <= (eps))) { \
+            printf("FAIL [%s] line %d: %s = %.5f, expected %.5f\n", \
+                   current_test, __LINE__, #actual, (double)_a, (double)_e); \
+            failures++; \
+        } \
+    } while (0)
+
+static void run_test(const char *name, void (*fn)(void))
+{
+    current_test = name;
+    tests_run++;
+    fn();
+}
+
+static Chart chart;
+static Gameplay gp;
+static JudgementEvent events[8];
+
+static void make_chart(const float *times, const uint8_t *lanes, int count)
+{
+    memset(&chart, 0, sizeof chart);
+    chart.note_count = count;
+    for (int i = 0; i < count; i++) {
+        chart.notes[i].time = times[i];
+        chart.notes[i].lane = lanes[i];
+        chart.notes[i].state = NOTE_UNJUDGED;
+    }
+}
+
+static void test_judgement_rules_table(void)
+{
+    CHECK(JUDGE_MARVELOUS == 0);
+    CHECK(JUDGE_PERFECT == 1);
+    CHECK(JUDGE_GREAT == 2);
+    CHECK(JUDGE_GOOD == 3);
+    CHECK(JUDGE_BOO == 4);
+    CHECK(JUDGE_MISS == 5);
+    CHECK(JUDGE_COUNT == 6);
+
+    CHECK(JUDGEMENT_RULES[JUDGE_MARVELOUS].window == 0.0225f);
+    CHECK(JUDGEMENT_RULES[JUDGE_PERFECT].window == 0.045f);
+    CHECK(JUDGEMENT_RULES[JUDGE_GREAT].window == 0.090f);
+    CHECK(JUDGEMENT_RULES[JUDGE_GOOD].window == 0.135f);
+    CHECK(JUDGEMENT_RULES[JUDGE_BOO].window == 0.180f);
+    CHECK(JUDGEMENT_RULES[JUDGE_MISS].window == 0.0f);
+
+    CHECK(JUDGEMENT_RULES[JUDGE_MARVELOUS].score_value == 1000);
+    CHECK(JUDGEMENT_RULES[JUDGE_PERFECT].score_value == 700);
+    CHECK(JUDGEMENT_RULES[JUDGE_GREAT].score_value == 400);
+    CHECK(JUDGEMENT_RULES[JUDGE_GOOD].score_value == 200);
+    CHECK(JUDGEMENT_RULES[JUDGE_BOO].score_value == 50);
+    CHECK(JUDGEMENT_RULES[JUDGE_MISS].score_value == 0);
+}
+
+static void test_judgement_for_error_boundaries(void)
+{
+    CHECK(judgement_for_error(0.0f) == JUDGE_MARVELOUS);
+    CHECK(judgement_for_error(-0.0f) == JUDGE_MARVELOUS);
+
+    for (int i = JUDGE_MARVELOUS; i <= JUDGE_BOO; i++) {
+        float window = JUDGEMENT_RULES[i].window;
+        float inside = nextafterf(window, 0.0f);
+        float outside = nextafterf(window, 1.0f);
+
+        CHECK(judgement_for_error(window) == i);
+        CHECK(judgement_for_error(-window) == i);
+        CHECK(judgement_for_error(inside) == i);
+        CHECK(judgement_for_error(-inside) == i);
+        CHECK(judgement_for_error(outside) == i + 1);
+        CHECK(judgement_for_error(-outside) == i + 1);
+    }
+
+    CHECK(judgement_for_error(0.1801f) == JUDGE_MISS);
+    CHECK(judgement_for_error(-0.1801f) == JUDGE_MISS);
+    CHECK(judgement_for_error(1.0f) == JUDGE_MISS);
+    CHECK(judgement_for_error(-1.0f) == JUDGE_MISS);
+    CHECK(judgement_for_error(INFINITY) == JUDGE_MISS);
+    CHECK(judgement_for_error(-INFINITY) == JUDGE_MISS);
+    CHECK(judgement_for_error(NAN) == JUDGE_MISS);
+}
+
+static void test_judgement_names(void)
+{
+    CHECK(strcmp(judgement_name(JUDGE_MARVELOUS), "Marvelous") == 0);
+    CHECK(strcmp(judgement_name(JUDGE_PERFECT), "Perfect") == 0);
+    CHECK(strcmp(judgement_name(JUDGE_GREAT), "Great") == 0);
+    CHECK(strcmp(judgement_name(JUDGE_GOOD), "Good") == 0);
+    CHECK(strcmp(judgement_name(JUDGE_BOO), "Boo") == 0);
+    CHECK(strcmp(judgement_name(JUDGE_MISS), "Miss") == 0);
+    CHECK(judgement_name(-1) == NULL);
+    CHECK(judgement_name(JUDGE_COUNT) == NULL);
+}
+
+static void test_press_marvelous_and_state(void)
+{
+    const float times[] = { 1.0f };
+    const uint8_t lanes[] = { 0 };
+    make_chart(times, lanes, 1);
+    gameplay_init(&gp, &chart);
+
+    CHECK(note_judgement(&chart.notes[0]) == -1);
+    CHECK(gameplay_press(&gp, &chart, 0, 1.0f) == JUDGE_MARVELOUS);
+    CHECK(chart.notes[0].state == (uint8_t)(JUDGE_MARVELOUS + 1));
+    CHECK(note_judgement(&chart.notes[0]) == JUDGE_MARVELOUS);
+    CHECK(gp.score == 1000);
+    CHECK(gp.combo == 1);
+    CHECK(gp.max_combo == 1);
+    CHECK(gp.counts[JUDGE_MARVELOUS] == 1);
+    CHECK(gp.notes_total == 1);
+    CHECK(gp.notes_judged == 1);
+    CHECK(gp.last_judgement == JUDGE_MARVELOUS);
+    CHECK(gp.last_judgement_combo == 1);
+    CHECK_NEAR(gp.last_judgement_time, 1.0f, 1e-6f);
+    CHECK(gp.finished == 0);
+}
+
+static void test_press_windows_and_scores(void)
+{
+    /* A note at time 0 keeps the timing error equal to the pressed time. */
+    const float times[] = { 0.0f };
+    const uint8_t lanes[] = { 0 };
+    for (int j = JUDGE_MARVELOUS; j <= JUDGE_BOO; j++) {
+        float window = JUDGEMENT_RULES[j].window;
+
+        make_chart(times, lanes, 1);
+        gameplay_init(&gp, &chart);
+        CHECK(gameplay_press(&gp, &chart, 0, window) == j);
+        CHECK(note_judgement(&chart.notes[0]) == j);
+        CHECK(gp.score == JUDGEMENT_RULES[j].score_value);
+        CHECK(gp.combo == 1);
+        CHECK(gp.counts[j] == 1);
+        CHECK(gp.notes_judged == 1);
+
+        /* The window applies to early presses too. */
+        make_chart(times, lanes, 1);
+        gameplay_init(&gp, &chart);
+        CHECK(gameplay_press(&gp, &chart, 0, -window) == j);
+        CHECK(note_judgement(&chart.notes[0]) == j);
+        CHECK(gp.score == JUDGEMENT_RULES[j].score_value);
+        CHECK(gp.combo == 1);
+    }
+}
+
+static void test_press_ignored_outside_and_empty(void)
+{
+    const float times[] = { 1.0f };
+    const uint8_t lanes[] = { 0 };
+    make_chart(times, lanes, 1);
+    gameplay_init(&gp, &chart);
+
+    /* Too late: the note is already beyond the Boo window. */
+    CHECK(gameplay_press(&gp, &chart, 0, 1.3f) == -1);
+    /* Too early: the note is not inside the Boo window yet. */
+    CHECK(gameplay_press(&gp, &chart, 0, 0.7f) == -1);
+    /* Wrong lane and out-of-range lanes never consume the note. */
+    CHECK(gameplay_press(&gp, &chart, 1, 1.0f) == -1);
+    CHECK(gameplay_press(&gp, &chart, -1, 1.0f) == -1);
+    CHECK(gameplay_press(&gp, &chart, SIM_LANES, 1.0f) == -1);
+
+    CHECK(note_judgement(&chart.notes[0]) == -1);
+    CHECK(gp.score == 0);
+    CHECK(gp.combo == 0);
+    CHECK(gp.max_combo == 0);
+    CHECK(gp.notes_judged == 0);
+    CHECK(gp.last_judgement == -1);
+    for (int j = 0; j < JUDGE_COUNT; j++) {
+        CHECK(gp.counts[j] == 0);
+    }
+
+    /* A press with no notes in the chart is ignored. */
+    make_chart(NULL, NULL, 0);
+    gameplay_init(&gp, &chart);
+    CHECK(gp.notes_total == 0);
+    CHECK(gameplay_all_judged(&gp) == 1);
+    CHECK(gameplay_press(&gp, &chart, 0, 0.0f) == -1);
+    CHECK(gp.last_judgement == -1);
+}
+
+static void test_press_earliest_note_and_lanes(void)
+{
+    const float times[] = { 1.0f, 1.15f, 1.0f };
+    const uint8_t lanes[] = { 0, 0, 1 };
+    make_chart(times, lanes, 3);
+    gameplay_init(&gp, &chart);
+
+    /* A press in lane 1 only touches lane 1. */
+    CHECK(gameplay_press(&gp, &chart, 1, 1.0f) == JUDGE_MARVELOUS);
+    CHECK(note_judgement(&chart.notes[0]) == -1);
+    CHECK(note_judgement(&chart.notes[1]) == -1);
+    CHECK(note_judgement(&chart.notes[2]) == JUDGE_MARVELOUS);
+    CHECK(gp.notes_judged == 1);
+    CHECK(gp.score == 1000);
+    CHECK(gp.combo == 1);
+
+    /* A press closer to the second note still consumes the earliest one. */
+    CHECK(gameplay_press(&gp, &chart, 0, 1.10f) == JUDGE_GOOD);
+    CHECK(note_judgement(&chart.notes[0]) == JUDGE_GOOD);
+    CHECK(note_judgement(&chart.notes[1]) == -1);
+    CHECK(gp.notes_judged == 2);
+    CHECK(gp.score == 1200);
+    CHECK(gp.combo == 2);
+    CHECK(gp.counts[JUDGE_GOOD] == 1);
+
+    /* The next press in the lane judges the remaining note. */
+    CHECK(gameplay_press(&gp, &chart, 0, 1.15f) == JUDGE_MARVELOUS);
+    CHECK(note_judgement(&chart.notes[1]) == JUDGE_MARVELOUS);
+    CHECK(gp.notes_judged == 3);
+    CHECK(gp.score == 2200);
+    CHECK(gp.combo == 3);
+    CHECK(gp.max_combo == 3);
+}
+
+static void test_press_chord_and_repeat(void)
+{
+    const float times[] = { 2.0f, 2.0f };
+    const uint8_t lanes[] = { 0, 2 };
+    make_chart(times, lanes, 2);
+    gameplay_init(&gp, &chart);
+
+    CHECK(gameplay_press(&gp, &chart, 2, 2.0f) == JUDGE_MARVELOUS);
+    CHECK(note_judgement(&chart.notes[0]) == -1);
+    CHECK(note_judgement(&chart.notes[1]) == JUDGE_MARVELOUS);
+    CHECK(gp.combo == 1);
+    CHECK(gp.score == 1000);
+
+    CHECK(gameplay_press(&gp, &chart, 0, 2.0f) == JUDGE_MARVELOUS);
+    CHECK(note_judgement(&chart.notes[0]) == JUDGE_MARVELOUS);
+    CHECK(gp.combo == 2);
+    CHECK(gp.max_combo == 2);
+    CHECK(gp.score == 2000);
+    CHECK(gp.counts[JUDGE_MARVELOUS] == 2);
+    CHECK(gp.notes_judged == 2);
+
+    /* Presses with no pending note in the lane are ignored. */
+    CHECK(gameplay_press(&gp, &chart, 0, 2.0f) == -1);
+    CHECK(gameplay_press(&gp, &chart, 2, 2.0f) == -1);
+    CHECK(gameplay_press(&gp, &chart, 1, 2.0f) == -1);
+    CHECK(gp.combo == 2);
+    CHECK(gp.score == 2000);
+    CHECK(gp.notes_judged == 2);
+}
+
+static void test_advance_miss_boundary(void)
+{
+    const float times[] = { 0.0f };
+    const uint8_t lanes[] = { 2 };
+    make_chart(times, lanes, 1);
+    gameplay_init(&gp, &chart);
+
+    /* Exactly 180 ms late is still inside the Boo window. */
+    CHECK(gameplay_advance(&gp, &chart, 0.180f, events, 8) == 0);
+    CHECK(note_judgement(&chart.notes[0]) == -1);
+    CHECK(gp.notes_judged == 0);
+    CHECK(gp.last_judgement == -1);
+
+    /* Strictly more than 180 ms late misses. */
+    float now = nextafterf(0.180f, 1.0f);
+    CHECK(gameplay_advance(&gp, &chart, now, events, 8) == 1);
+    CHECK(events[0].lane == 2);
+    CHECK(events[0].judgement == JUDGE_MISS);
+    CHECK_NEAR(events[0].note_time, 0.0f, 1e-6f);
+    CHECK_NEAR(events[0].judgement_time, now, 1e-6f);
+    CHECK(chart.notes[0].state == (uint8_t)(JUDGE_MISS + 1));
+    CHECK(note_judgement(&chart.notes[0]) == JUDGE_MISS);
+    CHECK(gp.counts[JUDGE_MISS] == 1);
+    CHECK(gp.counts[JUDGE_MARVELOUS] == 0);
+    CHECK(gp.notes_judged == 1);
+    CHECK(gp.score == 0);
+    CHECK(gp.combo == 0);
+    CHECK(gp.last_judgement == JUDGE_MISS);
+    CHECK(gp.last_judgement_combo == 0);
+    CHECK_NEAR(gp.last_judgement_time, now, 1e-6f);
+
+    CHECK(gameplay_advance(&gp, &chart, now, events, 8) == 0);
+    CHECK(gp.counts[JUDGE_MISS] == 1);
+}
+
+static void test_advance_cap_and_drain(void)
+{
+    const float times[] = { 1.20f, 1.00f, 1.05f };
+    const uint8_t lanes[] = { 2, 0, 1 };
+    const float expected_times[] = { 1.00f, 1.05f, 1.20f };
+    const uint8_t expected_lanes[] = { 0, 1, 2 };
+    make_chart(times, lanes, 3);
+    gameplay_init(&gp, &chart);
+
+    /* NULL output or non-positive caps process nothing. */
+    CHECK(gameplay_advance(&gp, &chart, 1.5f, NULL, 4) == 0);
+    CHECK(gameplay_advance(&gp, &chart, 1.5f, events, 0) == 0);
+    CHECK(gameplay_advance(&gp, &chart, 1.5f, events, -1) == 0);
+    CHECK(gp.notes_judged == 0);
+    for (int i = 0; i < 3; i++) {
+        CHECK(note_judgement(&chart.notes[i]) == -1);
+    }
+
+    /* Each call handles at most max_out misses, oldest first. */
+    int written = gameplay_advance(&gp, &chart, 1.5f, events, 2);
+    CHECK(written == 2);
+    CHECK(gp.notes_judged == 2);
+    CHECK(gp.counts[JUDGE_MISS] == 2);
+    CHECK(events[0].lane == 0);
+    CHECK(events[0].judgement == JUDGE_MISS);
+    CHECK_NEAR(events[0].note_time, 1.00f, 1e-6f);
+    CHECK_NEAR(events[0].judgement_time, 1.5f, 1e-6f);
+    CHECK(events[1].lane == 1);
+    CHECK(events[1].judgement == JUDGE_MISS);
+    CHECK_NEAR(events[1].note_time, 1.05f, 1e-6f);
+    CHECK_NEAR(events[1].judgement_time, 1.5f, 1e-6f);
+
+    /* Draining until 0 handles the remaining misses in order. */
+    int total = written;
+    int index = 2;
+    int calls = 0;
+    while ((written = gameplay_advance(&gp, &chart, 1.5f, events, 2)) > 0) {
+        calls++;
+        CHECK(calls < 10);
+        for (int i = 0; i < written; i++) {
+            CHECK(index < 3);
+            CHECK(events[i].lane == expected_lanes[index]);
+            CHECK(events[i].judgement == JUDGE_MISS);
+            CHECK_NEAR(events[i].note_time, expected_times[index], 1e-6f);
+            CHECK_NEAR(events[i].judgement_time, 1.5f, 1e-6f);
+            index++;
+        }
+        total += written;
+    }
+    CHECK(total == 3);
+    CHECK(index == 3);
+    CHECK(calls == 1);
+    CHECK(gameplay_all_judged(&gp) == 1);
+    CHECK(gp.counts[JUDGE_MISS] == 3);
+    CHECK(gp.notes_judged == 3);
+    CHECK(gp.combo == 0);
+    CHECK(gp.score == 0);
+    CHECK(gp.last_judgement == JUDGE_MISS);
+    CHECK(gp.last_judgement_combo == 0);
+    CHECK_NEAR(gp.last_judgement_time, 1.5f, 1e-6f);
+}
+
+static void test_combo_score_and_max_combo(void)
+{
+    const float times[] = { 0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 7.0f };
+    const uint8_t lanes[] = { 0, 0, 0, 0, 0, 0, 0 };
+    make_chart(times, lanes, 7);
+    gameplay_init(&gp, &chart);
+    CHECK(gp.notes_total == 7);
+
+    CHECK(gameplay_press(&gp, &chart, 0, 0.0f) == JUDGE_MARVELOUS);
+    CHECK(gp.score == 1000);
+    CHECK(gp.combo == 1);
+    CHECK(gp.max_combo == 1);
+    CHECK(gp.last_judgement_combo == 1);
+
+    CHECK(gameplay_press(&gp, &chart, 0, 1.03f) == JUDGE_PERFECT);
+    CHECK(gp.score == 1700);
+    CHECK(gp.combo == 2);
+    CHECK(gp.max_combo == 2);
+
+    CHECK(gameplay_press(&gp, &chart, 0, 2.07f) == JUDGE_GREAT);
+    CHECK(gp.score == 2100);
+    CHECK(gp.combo == 3);
+    CHECK(gp.max_combo == 3);
+
+    CHECK(gameplay_press(&gp, &chart, 0, 2.88f) == JUDGE_GOOD);
+    CHECK(gp.score == 2300);
+    CHECK(gp.combo == 4);
+    CHECK(gp.max_combo == 4);
+
+    /* A Boo still adds score and keeps the combo going. */
+    CHECK(gameplay_press(&gp, &chart, 0, 4.17f) == JUDGE_BOO);
+    CHECK(gp.score == 2350);
+    CHECK(gp.combo == 5);
+    CHECK(gp.max_combo == 5);
+
+    /* The unpressed note at 5.0 is missed: combo breaks, score is unchanged. */
+    CHECK(gameplay_advance(&gp, &chart, 6.0f, events, 8) == 1);
+    CHECK(events[0].judgement == JUDGE_MISS);
+    CHECK(gp.score == 2350);
+    CHECK(gp.combo == 0);
+    CHECK(gp.max_combo == 5);
+    CHECK(gp.last_judgement == JUDGE_MISS);
+    CHECK(gp.last_judgement_combo == 0);
+    CHECK_NEAR(gp.last_judgement_time, 6.0f, 1e-6f);
+    CHECK(gameplay_all_judged(&gp) == 0);
+
+    /* Combo restarts from zero without lowering max_combo. */
+    CHECK(gameplay_press(&gp, &chart, 0, 7.0f) == JUDGE_MARVELOUS);
+    CHECK(gp.score == 3350);
+    CHECK(gp.combo == 1);
+    CHECK(gp.max_combo == 5);
+    CHECK(gp.notes_judged == 7);
+    CHECK(gameplay_all_judged(&gp) == 1);
+
+    CHECK(gp.counts[JUDGE_MARVELOUS] == 2);
+    CHECK(gp.counts[JUDGE_PERFECT] == 1);
+    CHECK(gp.counts[JUDGE_GREAT] == 1);
+    CHECK(gp.counts[JUDGE_GOOD] == 1);
+    CHECK(gp.counts[JUDGE_BOO] == 1);
+    CHECK(gp.counts[JUDGE_MISS] == 1);
+    CHECK(gp.counts[JUDGE_MARVELOUS] + gp.counts[JUDGE_PERFECT] +
+              gp.counts[JUDGE_GREAT] + gp.counts[JUDGE_GOOD] +
+              gp.counts[JUDGE_BOO] + gp.counts[JUDGE_MISS] == 7);
+}
+
+static void test_finish_predicate(void)
+{
+    const float times[] = { 1.0f, 3.0f };
+    const uint8_t lanes[] = { 0, 1 };
+    make_chart(times, lanes, 2);
+    gameplay_init(&gp, &chart);
+
+    /* Partial judgement never finishes, even with audio finished and late now. */
+    CHECK(gameplay_press(&gp, &chart, 0, 1.0f) == JUDGE_MARVELOUS);
+    CHECK(gameplay_check_finished(&gp, &chart, 100.0f, 1) == 0);
+    CHECK(gp.finished == 0);
+
+    CHECK(gameplay_press(&gp, &chart, 1, 3.0f) == JUDGE_MARVELOUS);
+    CHECK(gameplay_all_judged(&gp) == 1);
+
+    /* All judged, audio still playing, before the grace period ends. */
+    CHECK(gameplay_check_finished(&gp, &chart, 3.0f + 2.4f, 0) == 0);
+    CHECK(gp.finished == 0);
+
+    /* At the grace boundary the session finishes. */
+    float end_time = 3.0f + GAMEPLAY_END_GRACE_SEC;
+    CHECK(gameplay_check_finished(&gp, &chart, end_time, 0) == 1);
+    CHECK(gp.finished == 1);
+
+    /* Finished stays set even if called again with an earlier time. */
+    CHECK(gameplay_check_finished(&gp, &chart, 0.0f, 0) == 1);
+    CHECK(gp.finished == 1);
+
+    /* Audio end finishes as soon as all notes are judged. */
+    make_chart(times, lanes, 2);
+    gameplay_init(&gp, &chart);
+    CHECK(gameplay_press(&gp, &chart, 0, 1.0f) == JUDGE_MARVELOUS);
+    CHECK(gameplay_press(&gp, &chart, 1, 3.0f) == JUDGE_MARVELOUS);
+    CHECK(gameplay_check_finished(&gp, &chart, 1.0f, 1) == 1);
+    CHECK(gp.finished == 1);
+
+    /* A zero-note chart treats the last note time as 0.0f. */
+    make_chart(NULL, NULL, 0);
+    gameplay_init(&gp, &chart);
+    CHECK(gameplay_all_judged(&gp) == 1);
+    CHECK(gameplay_check_finished(&gp, &chart, 2.49f, 0) == 0);
+    CHECK(gameplay_check_finished(&gp, &chart, GAMEPLAY_END_GRACE_SEC, 0) == 1);
+    CHECK(gp.finished == 1);
+
+    make_chart(NULL, NULL, 0);
+    gameplay_init(&gp, &chart);
+    CHECK(gameplay_check_finished(&gp, &chart, 0.0f, 1) == 1);
+    CHECK(gp.finished == 1);
+}
+
+static void test_init_resets_state(void)
+{
+    const float times[] = { 1.0f, 2.0f };
+    const uint8_t lanes[] = { 0, 1 };
+    make_chart(times, lanes, 2);
+    gameplay_init(&gp, &chart);
+    CHECK(gameplay_press(&gp, &chart, 0, 1.0f) == JUDGE_MARVELOUS);
+    CHECK(gameplay_press(&gp, &chart, 1, 2.0f) == JUDGE_MARVELOUS);
+    CHECK(gameplay_check_finished(&gp, &chart, 10.0f, 0) == 1);
+    CHECK(gp.finished == 1);
+    CHECK(gp.score == 2000);
+    CHECK(gp.combo == 2);
+    CHECK(gp.max_combo == 2);
+    CHECK(gp.notes_judged == 2);
+    CHECK(gp.last_judgement == JUDGE_MARVELOUS);
+    CHECK(note_judgement(&chart.notes[0]) == JUDGE_MARVELOUS);
+    CHECK(note_judgement(&chart.notes[1]) == JUDGE_MARVELOUS);
+
+    gameplay_init(&gp, &chart);
+    CHECK(gp.finished == 0);
+    CHECK(gp.score == 0);
+    CHECK(gp.combo == 0);
+    CHECK(gp.max_combo == 0);
+    CHECK(gp.notes_total == 2);
+    CHECK(gp.notes_judged == 0);
+    CHECK(gp.last_judgement == -1);
+    CHECK(gp.last_judgement_combo == 0);
+    CHECK_NEAR(gp.last_judgement_time, 0.0f, 1e-6f);
+    for (int j = 0; j < JUDGE_COUNT; j++) {
+        CHECK(gp.counts[j] == 0);
+    }
+    for (int i = 0; i < 2; i++) {
+        CHECK(chart.notes[i].state == NOTE_UNJUDGED);
+        CHECK(note_judgement(&chart.notes[i]) == -1);
+    }
+
+    /* The reset session can be played again. */
+    CHECK(gameplay_press(&gp, &chart, 0, 1.0f) == JUDGE_MARVELOUS);
+    CHECK(gp.score == 1000);
+    CHECK(gp.combo == 1);
+    CHECK(gp.notes_judged == 1);
+}
+
+static void test_null_and_invalid_guards(void)
+{
+    const float times[] = { 1.0f };
+    const uint8_t lanes[] = { 0 };
+    make_chart(times, lanes, 1);
+    gameplay_init(&gp, &chart);
+
+    gameplay_init(NULL, &chart);
+    gameplay_init(&gp, NULL);
+    CHECK(gp.notes_total == 0);
+    CHECK(gp.last_judgement == -1);
+    CHECK(gameplay_all_judged(&gp) == 1);
+    CHECK(gameplay_check_finished(&gp, NULL, 0.0f, 1) == 1);
+
+    make_chart(times, lanes, 1);
+    gameplay_init(&gp, &chart);
+    CHECK(gameplay_press(NULL, &chart, 0, 1.0f) == -1);
+    CHECK(gameplay_press(&gp, NULL, 0, 1.0f) == -1);
+    CHECK(gameplay_press(&gp, &chart, -1, 1.0f) == -1);
+    CHECK(gameplay_press(&gp, &chart, SIM_LANES, 1.0f) == -1);
+    CHECK(gp.notes_judged == 0);
+    CHECK(note_judgement(&chart.notes[0]) == -1);
+
+    CHECK(gameplay_advance(NULL, &chart, 10.0f, events, 8) == 0);
+    CHECK(gameplay_advance(&gp, NULL, 10.0f, events, 8) == 0);
+    CHECK(gameplay_all_judged(NULL) == 0);
+    CHECK(gameplay_check_finished(NULL, &chart, 10.0f, 1) == 0);
+    CHECK(gameplay_check_finished(&gp, &chart, 10.0f, 1) == 0);
+    CHECK(gameplay_check_finished(&gp, NULL, 0.0f, 0) == 0);
+    CHECK(gameplay_autoplay(NULL, &chart, 10.0f) == 0);
+    CHECK(gameplay_autoplay(&gp, NULL, 10.0f) == 0);
+
+    CHECK(note_judgement(NULL) == -1);
+    Note note;
+    memset(&note, 0, sizeof note);
+    note.state = NOTE_UNJUDGED;
+    CHECK(note_judgement(&note) == -1);
+    note.state = JUDGE_COUNT + 1;
+    CHECK(note_judgement(&note) == -1);
+    note.state = 1;
+    CHECK(note_judgement(&note) == 0);
+    note.state = JUDGE_COUNT;
+    CHECK(note_judgement(&note) == JUDGE_MISS);
+}
+
+static const char *const AUTOPLAY_SM =
+    "#TITLE:Auto Song;\n"
+    "#ARTIST:Auto Artist;\n"
+    "#MUSIC:song.wav;\n"
+    "#OFFSET:0;\n"
+    "#BPMS:0=120;\n"
+    "#STOPS:;\n"
+    "#NOTES:\n"
+    "     dance-single:\n"
+    "     :\n"
+    "     Easy:\n"
+    "     1:\n"
+    "     0,0,0,0,0:\n"
+    "1000\n"
+    "0100\n"
+    "0010\n"
+    "0001\n"
+    ",\n"
+    "1000\n"
+    "0100\n"
+    "0010\n"
+    "0001\n"
+    ";\n";
+
+static void test_autoplay_sm_fixture(void)
+{
+    CHECK(sim_parse(AUTOPLAY_SM, strlen(AUTOPLAY_SM), &chart) == SIM_OK);
+    CHECK(chart.note_count == 8);
+    for (int i = 0; i < chart.note_count; i++) {
+        CHECK_NEAR(chart.notes[i].time, (float)i * 0.5f, 1e-5f);
+        CHECK(chart.notes[i].lane == (uint8_t)(i % 4));
+    }
+    gameplay_init(&gp, &chart);
+
+    int pressed = 0;
+    int misses = 0;
+    for (int step = 0; step <= 400; step++) {
+        float now = (float)step * 0.01f;
+        pressed += gameplay_autoplay(&gp, &chart, now);
+        int written;
+        while ((written = gameplay_advance(&gp, &chart, now, events, 8)) > 0) {
+            misses += written;
+            for (int i = 0; i < written; i++) {
+                CHECK(events[i].judgement == JUDGE_MISS);
+            }
+        }
+    }
+
+    CHECK(pressed == 8);
+    CHECK(misses == 0);
+    CHECK(gp.score == 8000);
+    CHECK(gp.combo == 8);
+    CHECK(gp.max_combo == 8);
+    CHECK(gp.counts[JUDGE_MARVELOUS] == 8);
+    CHECK(gp.counts[JUDGE_PERFECT] == 0);
+    CHECK(gp.counts[JUDGE_GREAT] == 0);
+    CHECK(gp.counts[JUDGE_GOOD] == 0);
+    CHECK(gp.counts[JUDGE_BOO] == 0);
+    CHECK(gp.counts[JUDGE_MISS] == 0);
+    CHECK(gp.notes_total == 8);
+    CHECK(gp.notes_judged == 8);
+    CHECK(gameplay_all_judged(&gp) == 1);
+    CHECK(gp.last_judgement == JUDGE_MARVELOUS);
+    CHECK(gp.last_judgement_combo == 8);
+    for (int i = 0; i < 8; i++) {
+        CHECK(chart.notes[i].state == (uint8_t)(JUDGE_MARVELOUS + 1));
+        CHECK(note_judgement(&chart.notes[i]) == JUDGE_MARVELOUS);
+    }
+
+    /* Calling autoplay again must not double-judge. */
+    CHECK(gameplay_autoplay(&gp, &chart, 10.0f) == 0);
+    CHECK(gp.notes_judged == 8);
+    CHECK(gp.score == 8000);
+
+    /* The session keeps running until the audio ends or the grace passes. */
+    CHECK(gameplay_check_finished(&gp, &chart, 4.0f, 0) == 0);
+    CHECK(gameplay_check_finished(&gp, &chart, 4.0f, 1) == 1);
+}
+
+static void test_autoplay_constructed_chart(void)
+{
+    const float times[] = { 0.0f, 0.0f, 0.10f, 0.25f, 1.0f };
+    const uint8_t lanes[] = { 0, 1, 0, 2, 3 };
+    make_chart(times, lanes, 5);
+    gameplay_init(&gp, &chart);
+
+    int pressed = 0;
+    int misses = 0;
+    for (int step = 0; step <= 200; step++) {
+        float now = (float)step * 0.01f;
+        pressed += gameplay_autoplay(&gp, &chart, now);
+        int written;
+        while ((written = gameplay_advance(&gp, &chart, now, events, 8)) > 0) {
+            misses += written;
+        }
+    }
+
+    CHECK(pressed == 5);
+    CHECK(misses == 0);
+    CHECK(gp.score == 5000);
+    CHECK(gp.combo == 5);
+    CHECK(gp.max_combo == 5);
+    CHECK(gp.counts[JUDGE_MARVELOUS] == 5);
+    CHECK(gp.counts[JUDGE_MISS] == 0);
+    CHECK(gp.notes_judged == 5);
+    CHECK(gameplay_all_judged(&gp) == 1);
+    for (int i = 0; i < 5; i++) {
+        CHECK(note_judgement(&chart.notes[i]) == JUDGE_MARVELOUS);
+    }
+
+    CHECK(gameplay_autoplay(&gp, &chart, 5.0f) == 0);
+    CHECK(gp.notes_judged == 5);
+    CHECK(gp.score == 5000);
+}
+
+int main(void)
+{
+    run_test("judgement_rules_table", test_judgement_rules_table);
+    run_test("judgement_for_error_boundaries",
+             test_judgement_for_error_boundaries);
+    run_test("judgement_names", test_judgement_names);
+    run_test("press_marvelous_and_state", test_press_marvelous_and_state);
+    run_test("press_windows_and_scores", test_press_windows_and_scores);
+    run_test("press_ignored_outside_and_empty",
+             test_press_ignored_outside_and_empty);
+    run_test("press_earliest_note_and_lanes",
+             test_press_earliest_note_and_lanes);
+    run_test("press_chord_and_repeat", test_press_chord_and_repeat);
+    run_test("advance_miss_boundary", test_advance_miss_boundary);
+    run_test("advance_cap_and_drain", test_advance_cap_and_drain);
+    run_test("combo_score_and_max_combo", test_combo_score_and_max_combo);
+    run_test("finish_predicate", test_finish_predicate);
+    run_test("init_resets_state", test_init_resets_state);
+    run_test("null_and_invalid_guards", test_null_and_invalid_guards);
+    run_test("autoplay_sm_fixture", test_autoplay_sm_fixture);
+    run_test("autoplay_constructed_chart", test_autoplay_constructed_chart);
+
+    printf("%d tests run, %d failures\n", tests_run, failures);
+    return failures == 0 ? 0 : 1;
+}
