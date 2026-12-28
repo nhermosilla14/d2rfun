@@ -1,0 +1,624 @@
+#include "simfile.h"
+
+#include <stdbool.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct {
+    const char *p;
+    const char *end;
+} Cursor;
+
+static bool is_space(char ch)
+{
+    return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == '\v' ||
+           ch == '\f';
+}
+
+static bool is_finite_f(float value)
+{
+    /* NaN fails the self comparison; +/-inf makes value - value NaN. */
+    return value == value && (value - value) == 0.0f;
+}
+
+static char lower_ascii(char ch)
+{
+    if (ch >= 'A' && ch <= 'Z') {
+        return (char)(ch - 'A' + 'a');
+    }
+    return ch;
+}
+
+static bool str_equals_ci(const char *a, const char *b)
+{
+    while (*a != '\0' && *b != '\0') {
+        if (lower_ascii(*a) != lower_ascii(*b)) {
+            return false;
+        }
+        a++;
+        b++;
+    }
+    return *a == '\0' && *b == '\0';
+}
+
+static bool span_equals_ci(const char *begin, const char *end, const char *lit)
+{
+    while (begin < end && is_space(*begin)) {
+        begin++;
+    }
+    while (end > begin && is_space(end[-1])) {
+        end--;
+    }
+    size_t len = (size_t)(end - begin);
+    if (len != strlen(lit)) {
+        return false;
+    }
+    for (size_t i = 0; i < len; i++) {
+        if (lower_ascii(begin[i]) != lower_ascii(lit[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Character source that skips // line comments. Returns -1 at end. */
+static int cursor_next(Cursor *cur)
+{
+    while (cur->p < cur->end) {
+        if (cur->p + 1 < cur->end && cur->p[0] == '/' && cur->p[1] == '/') {
+            cur->p += 2;
+            while (cur->p < cur->end && *cur->p != '\n') {
+                cur->p++;
+            }
+            continue;
+        }
+        return (unsigned char)*cur->p++;
+    }
+    return -1;
+}
+
+/* Copies the trimmed, comment-stripped value into dst, truncating and keeping
+ * NUL termination. Returns true when the value did not fit. */
+static bool copy_value(const char *begin, const char *end, char *dst,
+                       size_t dst_size)
+{
+    if (dst_size == 0) {
+        return true;
+    }
+    bool truncated = false;
+    bool started = false;
+    size_t n = 0;
+    const char *p = begin;
+    while (p < end) {
+        if (p + 1 < end && p[0] == '/' && p[1] == '/') {
+            p += 2;
+            while (p < end && *p != '\n') {
+                p++;
+            }
+            continue;
+        }
+        char ch = *p++;
+        if (!started && is_space(ch)) {
+            continue;
+        }
+        started = true;
+        if (n < dst_size - 1) {
+            dst[n++] = ch;
+        } else {
+            truncated = true;
+        }
+    }
+    while (n > 0 && is_space(dst[n - 1])) {
+        n--;
+    }
+    dst[n] = '\0';
+    return truncated;
+}
+
+static const char *music_basename(const char *begin, const char *end)
+{
+    const char *base = begin;
+    const char *p = begin;
+    while (p < end) {
+        if (p + 1 < end && p[0] == '/' && p[1] == '/') {
+            p += 2;
+            while (p < end && *p != '\n') {
+                p++;
+            }
+            continue;
+        }
+        if (*p == '/' || *p == '\\') {
+            base = p + 1;
+        }
+        p++;
+    }
+    return base;
+}
+
+/* Parses a trimmed NUL-terminated finite float, rejecting trailing junk. */
+static bool parse_float(const char *s, float *out)
+{
+    if (*s == '\0') {
+        return false;
+    }
+    char *endp = NULL;
+    float value = strtof(s, &endp);
+    if (endp == s || *endp != '\0' || !is_finite_f(value)) {
+        return false;
+    }
+    *out = value;
+    return true;
+}
+
+/* Reads the next comma-separated segment of a tag value, ignoring comments and
+ * surrounding whitespace. Returns false once only whitespace/end remains. */
+static bool next_segment(Cursor *cur, char *dst, size_t dst_size,
+                         bool *too_long)
+{
+    size_t n = 0;
+    bool has_chars = false;
+    *too_long = false;
+    for (;;) {
+        int ch = cursor_next(cur);
+        if (ch < 0 || ch == ',') {
+            while (n > 0 && is_space(dst[n - 1])) {
+                n--;
+            }
+            dst[n] = '\0';
+            return ch == ',' || has_chars;
+        }
+        if (!has_chars && is_space((char)ch)) {
+            continue;
+        }
+        has_chars = true;
+        if (n < dst_size - 1) {
+            dst[n++] = (char)ch;
+        } else {
+            *too_long = true;
+        }
+    }
+}
+
+static void trim_in_place(char *s)
+{
+    char *start = s;
+    while (is_space(*start)) {
+        start++;
+    }
+    size_t len = strlen(start);
+    while (len > 0 && is_space(start[len - 1])) {
+        len--;
+    }
+    if (start != s) {
+        memmove(s, start, len);
+    }
+    s[len] = '\0';
+}
+
+/* Splits "a=b" and parses both sides as finite floats. */
+static bool parse_pair(char *token, float *a, float *b)
+{
+    char *eq = strchr(token, '=');
+    if (eq == NULL) {
+        return false;
+    }
+    *eq = '\0';
+    trim_in_place(token);
+    trim_in_place(eq + 1);
+    return parse_float(token, a) && parse_float(eq + 1, b);
+}
+
+static SimError add_bpm(Chart *out, float beat, float bpm)
+{
+    if (!(bpm > 0.0f)) {
+        return SIM_ERR_BAD_VALUE;
+    }
+    for (int i = 0; i < out->bpm_count; i++) {
+        if (out->bpms[i].beat == beat) {
+            /* Duplicate beat: the last entry wins. */
+            out->bpms[i].bpm = bpm;
+            return SIM_OK;
+        }
+    }
+    if (out->bpm_count >= SIM_MAX_BPM_SEGMENTS) {
+        return SIM_ERR_TOO_MANY_EVENTS;
+    }
+    int pos = out->bpm_count;
+    while (pos > 0 && out->bpms[pos - 1].beat > beat) {
+        out->bpms[pos] = out->bpms[pos - 1];
+        pos--;
+    }
+    out->bpms[pos].beat = beat;
+    out->bpms[pos].bpm = bpm;
+    out->bpm_count++;
+    return SIM_OK;
+}
+
+static SimError add_stop(Chart *out, float beat, float seconds)
+{
+    if (beat < 0.0f) {
+        /* Negative-beat stops are ignored in v1. */
+        return SIM_OK;
+    }
+    for (int i = 0; i < out->stop_count; i++) {
+        if (out->stops[i].beat == beat) {
+            out->stops[i].seconds += seconds;
+            return SIM_OK;
+        }
+    }
+    if (out->stop_count >= SIM_MAX_STOPS) {
+        return SIM_ERR_TOO_MANY_EVENTS;
+    }
+    int pos = out->stop_count;
+    while (pos > 0 && out->stops[pos - 1].beat > beat) {
+        out->stops[pos] = out->stops[pos - 1];
+        pos--;
+    }
+    out->stops[pos].beat = beat;
+    out->stops[pos].seconds = seconds;
+    out->stop_count++;
+    return SIM_OK;
+}
+
+/* Reads the next non-empty row of a raw measure, stripping whitespace and //
+ * comments. Returns false at end of the measure; *too_long is set when the
+ * row has more than 4 symbols. */
+static bool next_row(Cursor *cur, char row[4], int *row_len, bool *too_long)
+{
+    *too_long = false;
+    while (cur->p < cur->end) {
+        const char *line_start = cur->p;
+        const char *line_end = line_start;
+        while (line_end < cur->end && *line_end != '\n') {
+            line_end++;
+        }
+        const char *eff_end = line_end;
+        for (const char *q = line_start; q + 1 < line_end; q++) {
+            if (q[0] == '/' && q[1] == '/') {
+                eff_end = q;
+                break;
+            }
+        }
+        cur->p = (line_end < cur->end) ? line_end + 1 : cur->end;
+        int n = 0;
+        for (const char *q = line_start; q < eff_end; q++) {
+            if (is_space(*q)) {
+                continue;
+            }
+            if (n < 4) {
+                row[n] = *q;
+            }
+            n++;
+        }
+        if (n == 0) {
+            continue;
+        }
+        if (n > 4) {
+            *too_long = true;
+            *row_len = 0;
+            return true;
+        }
+        *row_len = n;
+        return true;
+    }
+    return false;
+}
+
+static const char *find_measure_end(const char *start, const char *end)
+{
+    Cursor cur = { start, end };
+    while (cur.p < cur.end) {
+        if (cur.p + 1 < cur.end && cur.p[0] == '/' && cur.p[1] == '/') {
+            cur.p += 2;
+            while (cur.p < cur.end && *cur.p != '\n') {
+                cur.p++;
+            }
+            continue;
+        }
+        if (*cur.p == ',') {
+            return cur.p;
+        }
+        cur.p++;
+    }
+    return end;
+}
+
+static SimError parse_measure(Chart *out, const char *begin, const char *end,
+                              int measure)
+{
+    char row[4];
+    int row_len = 0;
+    bool too_long = false;
+
+    Cursor count_cur = { begin, end };
+    int rows = 0;
+    while (next_row(&count_cur, row, &row_len, &too_long)) {
+        if (too_long) {
+            return SIM_ERR_SYNTAX;
+        }
+        rows++;
+    }
+    if (rows == 0) {
+        return SIM_OK;
+    }
+
+    float measure_beat = (float)measure * 4.0f;
+    float step = 4.0f / (float)rows;
+    Cursor emit_cur = { begin, end };
+    int index = 0;
+    while (next_row(&emit_cur, row, &row_len, &too_long)) {
+        float beat = measure_beat + (float)index * step;
+        for (int col = 0; col < row_len; col++) {
+            char sym = row[col];
+            if (sym == '0') {
+                continue;
+            }
+            if (sym == '1') {
+                if (out->note_count >= CHART_MAX_NOTES) {
+                    return SIM_ERR_TOO_MANY_NOTES;
+                }
+                Note *note = &out->notes[out->note_count++];
+                /* Holds the beat until timing is complete. */
+                note->time = beat;
+                note->lane = (uint8_t)col;
+                note->state = NOTE_UNJUDGED;
+            } else {
+                out->skipped_symbols++;
+            }
+        }
+        index++;
+    }
+    return SIM_OK;
+}
+
+static SimError parse_note_data(Chart *out, const char *begin, const char *end)
+{
+    const char *measure_start = begin;
+    int measure = 0;
+    for (;;) {
+        const char *measure_end = find_measure_end(measure_start, end);
+        SimError err = parse_measure(out, measure_start, measure_end, measure);
+        if (err != SIM_OK) {
+            return err;
+        }
+        if (measure_end >= end) {
+            break;
+        }
+        measure_start = measure_end + 1;
+        measure++;
+    }
+    return SIM_OK;
+}
+
+static SimError parse_notes_block(Chart *out, const char *begin,
+                                  const char *end, bool *chart_found)
+{
+    const char *colons[5];
+    Cursor cur = { begin, end };
+    for (int i = 0; i < 5; i++) {
+        int ch = cursor_next(&cur);
+        while (ch >= 0 && ch != ':') {
+            ch = cursor_next(&cur);
+        }
+        if (ch < 0) {
+            return SIM_ERR_SYNTAX;
+        }
+        colons[i] = cur.p - 1;
+    }
+
+    if (*chart_found) {
+        return SIM_OK;
+    }
+    char type_buf[32];
+    copy_value(begin, colons[0], type_buf, sizeof type_buf);
+    if (!str_equals_ci(type_buf, "dance-single")) {
+        return SIM_OK;
+    }
+    *chart_found = true;
+    return parse_note_data(out, colons[4] + 1, end);
+}
+
+SimError sim_parse(const char *text, size_t len, Chart *out)
+{
+    if (text == NULL || out == NULL) {
+        return SIM_ERR_SYNTAX;
+    }
+    if (len > SIM_MAX_TEXT_SIZE) {
+        return SIM_ERR_TOO_LARGE;
+    }
+    memset(out, 0, sizeof *out);
+
+    const char *end = text + len;
+    const char *p = text;
+    bool chart_found = false;
+
+    while (p < end) {
+        if (is_space(*p)) {
+            p++;
+            continue;
+        }
+        if (p + 1 < end && p[0] == '/' && p[1] == '/') {
+            p += 2;
+            while (p < end && *p != '\n') {
+                p++;
+            }
+            continue;
+        }
+        if (*p != '#') {
+            p++;
+            continue;
+        }
+        p++;
+
+        const char *name_begin = p;
+        while (p < end && *p != ':' && *p != ';' && *p != '\n' && *p != '\r') {
+            p++;
+        }
+        if (p >= end || *p != ':') {
+            return SIM_ERR_SYNTAX;
+        }
+        const char *name_end = p;
+        p++;
+
+        const char *value_begin = p;
+        Cursor scan = { p, end };
+        const char *semi = NULL;
+        for (;;) {
+            int ch = cursor_next(&scan);
+            if (ch < 0) {
+                break;
+            }
+            if (ch == ';') {
+                semi = scan.p - 1;
+                break;
+            }
+        }
+        if (semi == NULL) {
+            return SIM_ERR_SYNTAX;
+        }
+        const char *value_end = semi;
+        p = semi + 1;
+
+        if (span_equals_ci(name_begin, name_end, "title")) {
+            copy_value(value_begin, value_end, out->title, sizeof out->title);
+        } else if (span_equals_ci(name_begin, name_end, "artist")) {
+            copy_value(value_begin, value_end, out->artist,
+                       sizeof out->artist);
+        } else if (span_equals_ci(name_begin, name_end, "music")) {
+            const char *base = music_basename(value_begin, value_end);
+            copy_value(base, value_end, out->music, sizeof out->music);
+        } else if (span_equals_ci(name_begin, name_end, "offset")) {
+            char buf[64];
+            float value = 0.0f;
+            if (copy_value(value_begin, value_end, buf, sizeof buf) ||
+                !parse_float(buf, &value)) {
+                return SIM_ERR_BAD_VALUE;
+            }
+            out->offset = value;
+        } else if (span_equals_ci(name_begin, name_end, "bpms")) {
+            Cursor seg_cur = { value_begin, value_end };
+            char token[64];
+            bool too_long = false;
+            while (next_segment(&seg_cur, token, sizeof token, &too_long)) {
+                if (too_long) {
+                    return SIM_ERR_BAD_VALUE;
+                }
+                if (token[0] == '\0') {
+                    continue;
+                }
+                float beat = 0.0f;
+                float bpm = 0.0f;
+                if (!parse_pair(token, &beat, &bpm)) {
+                    return SIM_ERR_BAD_VALUE;
+                }
+                SimError err = add_bpm(out, beat, bpm);
+                if (err != SIM_OK) {
+                    return err;
+                }
+            }
+        } else if (span_equals_ci(name_begin, name_end, "stops")) {
+            Cursor seg_cur = { value_begin, value_end };
+            char token[64];
+            bool too_long = false;
+            while (next_segment(&seg_cur, token, sizeof token, &too_long)) {
+                if (too_long) {
+                    return SIM_ERR_BAD_VALUE;
+                }
+                if (token[0] == '\0') {
+                    continue;
+                }
+                float beat = 0.0f;
+                float seconds = 0.0f;
+                if (!parse_pair(token, &beat, &seconds)) {
+                    return SIM_ERR_BAD_VALUE;
+                }
+                SimError err = add_stop(out, beat, seconds);
+                if (err != SIM_OK) {
+                    return err;
+                }
+            }
+        } else if (span_equals_ci(name_begin, name_end, "notes")) {
+            SimError err = parse_notes_block(out, value_begin, value_end,
+                                             &chart_found);
+            if (err != SIM_OK) {
+                return err;
+            }
+        }
+        /* Any other tag is ignored. */
+    }
+
+    if (out->music[0] == '\0') {
+        return SIM_ERR_NO_MUSIC;
+    }
+    if (!chart_found) {
+        return SIM_ERR_NO_CHART;
+    }
+    if (out->bpm_count == 0) {
+        return SIM_ERR_NO_BPM;
+    }
+
+    for (int i = 0; i < out->note_count; i++) {
+        out->notes[i].time = chart_beat_to_time(out, out->notes[i].time);
+    }
+    return SIM_OK;
+}
+
+float chart_beat_to_time(const Chart *c, float beat)
+{
+    if (c == NULL) {
+        return 0.0f;
+    }
+    float base = -c->offset;
+    int bpm_count = c->bpm_count;
+    if (bpm_count < 0) {
+        bpm_count = 0;
+    }
+    if (bpm_count > SIM_MAX_BPM_SEGMENTS) {
+        bpm_count = SIM_MAX_BPM_SEGMENTS;
+    }
+    if (bpm_count == 0) {
+        return base;
+    }
+    if (beat < 0.0f) {
+        /* Before beat 0: linear with the first listed BPM, no stops. */
+        return base + beat * 60.0f / c->bpms[0].bpm;
+    }
+    if (beat == 0.0f) {
+        return base;
+    }
+
+    /* Segments with beat <= 0 only establish the BPM in effect at beat 0. */
+    float cur_bpm = c->bpms[0].bpm;
+    int idx = 0;
+    while (idx < bpm_count && c->bpms[idx].beat <= 0.0f) {
+        cur_bpm = c->bpms[idx].bpm;
+        idx++;
+    }
+
+    float time = base;
+    float cur_beat = 0.0f;
+    while (idx < bpm_count && c->bpms[idx].beat < beat) {
+        float next_beat = c->bpms[idx].beat;
+        time += (next_beat - cur_beat) * 60.0f / cur_bpm;
+        cur_beat = next_beat;
+        cur_bpm = c->bpms[idx].bpm;
+        idx++;
+    }
+    time += (beat - cur_beat) * 60.0f / cur_bpm;
+
+    int stop_count = c->stop_count;
+    if (stop_count < 0) {
+        stop_count = 0;
+    }
+    if (stop_count > SIM_MAX_STOPS) {
+        stop_count = SIM_MAX_STOPS;
+    }
+    for (int i = 0; i < stop_count; i++) {
+        float stop_beat = c->stops[i].beat;
+        /* A stop at b delays beats strictly after b. */
+        if (stop_beat >= 0.0f && stop_beat < beat) {
+            time += c->stops[i].seconds;
+        }
+    }
+    return time;
+}

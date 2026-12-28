@@ -14,6 +14,13 @@ EE_LIBS = -lgskit -ldmakit -lfileXio -lpatches -ldebug
 
 PYTHON_E2E := $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
 
+HOST_TEST_DIR := build/host-tests
+CORE_SRCS := $(wildcard src/core/*.c)
+CORE_HDRS := $(wildcard src/core/*.h)
+HOST_TEST_SRCS := $(wildcard tests/host/test_*.c)
+HOST_TEST_BINS := $(patsubst tests/host/%.c,$(HOST_TEST_DIR)/%,$(HOST_TEST_SRCS))
+HOST_CFLAGS := -std=c11 -O2 -g -Wall -Wextra
+
 # Host-only targets must work without the PS2SDK environment.
 PS2_GOALS := all run reset emu
 NEEDS_PS2SDK := $(if $(MAKECMDGOALS),$(filter $(PS2_GOALS),$(MAKECMDGOALS)),1)
@@ -30,6 +37,7 @@ all: $(EE_BIN)
 
 clean:
 	rm -f $(EE_BIN) $(EE_OBJS) $(GEN_SRCS)
+	rm -rf $(HOST_TEST_DIR)
 
 run: $(EE_BIN)
 	ps2client execee host:$(EE_BIN)
@@ -40,8 +48,16 @@ reset:
 emu: $(EE_BIN)
 	pcsx2-qt -elf "$(abspath $(EE_BIN))"
 
-test:
+test: $(HOST_TEST_BINS)
+	@for t in $(HOST_TEST_BINS); do \
+		echo "Running $$t"; \
+		./$$t || exit 1; \
+	done
 	python3 -m unittest discover -s tests -t . -p 'test_*.py'
+
+$(HOST_TEST_DIR)/%: tests/host/%.c $(CORE_SRCS) $(CORE_HDRS)
+	@mkdir -p $(HOST_TEST_DIR)
+	$(CC) $(HOST_CFLAGS) -Isrc $(CORE_SRCS) $< -o $@ -lm
 
 test-e2e:
 	$(PYTHON_E2E) tools/e2e_test.py

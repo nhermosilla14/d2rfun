@@ -75,13 +75,16 @@ python3 tools/convert_song.py ~/songs/MySong --out /media/usb --pack "Dance Mix"
 
 ## Tests
 
-The host-side Python tests need no PS2SDK environment:
+The host tests need no PS2SDK environment:
 
 ```sh
 make test
 ```
 
-The converter tests cover WAV-only songs, sanitization, overwrite and atomic failure, error cases, and `ffmpeg` conversion. OGG/MP3 and non-conforming WAV tests use `ffmpeg` when it is installed and are skipped otherwise.
+`make test` builds and runs the C core tests under `tests/host/` with the host `cc` and then runs the Python unittest suite.
+
+- `tests/host/test_simfile.c` covers the simfile parser and beat-to-time mapping: metadata, `#MUSIC` basename, offset sign, BPM segments, stops, row counts, chords, skipped symbols, comments and CRLF, error codes and fixed limits.
+- `tests/test_convert_song.py` covers the song converter: WAV-only songs, sanitization, overwrite and atomic failure, error cases, and `ffmpeg` conversion. OGG/MP3 and non-conforming WAV tests use `ffmpeg` when it is installed and are skipped otherwise.
 
 ### PCSX2 end-to-end test
 
@@ -119,10 +122,12 @@ src/ps2/boot.c/.h          IOP reset, embedded modules, USB mount wait
 src/ps2/render.c/.h        gsKit init, font/arrow textures, text and boot screen
 src/ps2/font8x8.h          Public-domain 8x8 bitmap font data
 src/ps2/testmode.c/.h      TEST.TXT scenario runner and RESULT.TXT writer
+src/core/simfile.c/.h      StepMania .sm parser, chart model and beat-to-time mapping
 tools/convert_song.py      StepMania song folder converter
 tools/ps2img.py            FAT32 USB disk image builder/reader
 tools/pine.py              PINE client for reading EE memory from PCSX2
 tools/e2e_test.py          PCSX2 end-to-end test runner
+tests/host/test_simfile.c  Host tests for the simfile parser and timing
 tests/test_convert_song.py Tests for the song converter
 ```
 
