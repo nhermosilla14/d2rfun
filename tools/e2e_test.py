@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Run PCSX2 end-to-end scenarios against d2r.elf."""
 
+import math
 import os
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import time
+import wave
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -14,6 +17,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from tools import pine, ps2img  # noqa: E402
+from tools.convert_song import ConvertError, convert_song  # noqa: E402
 
 ELF_PATH = REPO_ROOT / "d2r.elf"
 E2E_DIR = REPO_ROOT / "build" / "e2e"
@@ -21,6 +25,7 @@ PINE_TIMEOUT = 20.0
 DONE_TIMEOUT = 120.0
 POLL_INTERVAL = 0.1
 STOP_TIMEOUT = 5.0
+DEFAULT_SCENARIOS = ("boot", "menu", "empty")
 
 REQUIRED_BOOT_MODULES = (
     "sbv",
@@ -36,6 +41,30 @@ REQUIRED_BOOT_MODULES = (
     "LIBSD",
     "audsrv",
 )
+
+SONG_TEMPLATE = """#TITLE:{name};
+#ARTIST:Artist {name};
+#OFFSET:0.000;
+#BPMS:0.000=120.000;
+#STOPS:;
+#MUSIC:audio.wav;
+#NOTES:
+     dance-single:
+     :
+     :
+     :
+     :
+1000
+0100
+0010
+0001
+,
+0000
+0000
+0000
+0000
+;
+"""
 
 
 def make_gamecfg(image_path):
@@ -53,15 +82,72 @@ def make_gamecfg(image_path):
 
 
 def parse_result(text):
-    """Parse space-separated ``key=value`` tokens into a dict plus raw lines."""
-    events = {}
+    """Parse result text into ordered events: one dict per non-empty line.
+
+    Each line holds space-separated ``key=value`` tokens.
+    """
+    events = []
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     for line in lines:
+        event = {}
         for token in line.split():
             key, sep, value = token.partition("=")
             if sep and key:
-                events[key] = value
+                event[key] = value
+        if event:
+            events.append(event)
     return events, lines
+
+
+def flatten_events(events):
+    merged = {}
+    for event in events:
+        merged.update(event)
+    return merged
+
+
+def write_sine_wav(path, frequency=440.0, duration=0.75):
+    """Write a 16-bit, 44100 Hz, stereo PCM WAV accepted by the converter."""
+    frames = int(44100 * duration)
+    samples = bytearray()
+    for index in range(frames):
+        value = int(12000 * math.sin(2 * math.pi * frequency * index / 44100))
+        samples.extend(struct.pack("<hh", value, value))
+    with wave.open(str(path), "wb") as wav:
+        wav.setnchannels(2)
+        wav.setsampwidth(2)
+        wav.setframerate(44100)
+        wav.writeframes(bytes(samples))
+
+
+def prepare_menu(scenario_dir):
+    src_root = scenario_dir / "src"
+    staging_root = scenario_dir / "staging"
+    for path in (src_root, staging_root):
+        if path.exists():
+            shutil.rmtree(path)
+    src_root.mkdir(parents=True)
+
+    for name, frequency in (("Alpha", 440.0), ("Beta", 660.0)):
+        song_dir = src_root / name
+        song_dir.mkdir()
+        (song_dir / f"{name}.sm").write_text(
+            SONG_TEMPLATE.format(name=name), encoding="utf-8"
+        )
+        write_sine_wav(song_dir / "audio.wav", frequency=frequency)
+        convert_song(song_dir, staging_root, pack="Test")
+
+    files = {"D2R/TEST.TXT": b"menu\n"}
+    songs_root = staging_root / "D2R" / "SONGS"
+    for path in sorted(songs_root.rglob("*")):
+        if path.is_file():
+            relative = path.relative_to(staging_root).as_posix()
+            files[relative] = path.read_bytes()
+    return files
+
+
+def prepare_empty(_scenario_dir):
+    return {"D2R/TEST.TXT": b"empty\n"}
 
 
 def prepare_boot(_scenario_dir):
@@ -70,13 +156,14 @@ def prepare_boot(_scenario_dir):
 
 def check_boot(events, _lines):
     failures = []
-    if events.get("screen") != "boot":
-        failures.append(f"expected screen=boot, got {events.get('screen')!r}")
-    if events.get("boot") != "ok":
-        failures.append(f"expected boot=ok, got {events.get('boot')!r}")
-    if events.get("usb") != "mounted":
-        failures.append(f"expected usb=mounted, got {events.get('usb')!r}")
-    modules = {key: value for key, value in events.items() if key.startswith("mod_")}
+    merged = flatten_events(events)
+    if merged.get("screen") != "boot":
+        failures.append(f"expected screen=boot, got {merged.get('screen')!r}")
+    if merged.get("boot") != "ok":
+        failures.append(f"expected boot=ok, got {merged.get('boot')!r}")
+    if merged.get("usb") != "mounted":
+        failures.append(f"expected usb=mounted, got {merged.get('usb')!r}")
+    modules = {key: value for key, value in merged.items() if key.startswith("mod_")}
     for name in REQUIRED_BOOT_MODULES:
         key = f"mod_{name}"
         if modules.get(key) != "ok":
@@ -87,8 +174,55 @@ def check_boot(events, _lines):
     return failures
 
 
+def check_menu(events, _lines):
+    failures = []
+    if len(events) < 3:
+        failures.append(f"expected at least 3 events, got {len(events)}")
+        return failures
+    first = events[0]
+    if first.get("screen") != "songlist":
+        failures.append(f"event 0: expected screen=songlist, got {first.get('screen')!r}")
+    if first.get("songs") != "2":
+        failures.append(f"event 0: expected songs=2, got {first.get('songs')!r}")
+    if first.get("titles") != "Alpha|Beta":
+        failures.append(
+            f"event 0: expected titles=Alpha|Beta, got {first.get('titles')!r}"
+        )
+    gameplay = [
+        (index, event)
+        for index, event in enumerate(events[1:-1], start=1)
+        if event.get("screen") == "gameplay"
+    ]
+    if not gameplay:
+        failures.append("expected a screen=gameplay event after the song list")
+    else:
+        song = gameplay[0][1].get("song")
+        if song != "Beta":
+            failures.append(f"gameplay event: expected song=Beta, got {song!r}")
+    last = events[-1]
+    if last.get("screen") != "songlist":
+        failures.append(
+            f"last event: expected screen=songlist, got {last.get('screen')!r}"
+        )
+    return failures
+
+
+def check_empty(events, _lines):
+    failures = []
+    message = next((e for e in events if e.get("screen") == "message"), None)
+    if message is None:
+        failures.append("expected a screen=message event")
+    elif message.get("reason") != "no_songs":
+        failures.append(
+            f"message event: expected reason=no_songs, got {message.get('reason')!r}"
+        )
+    return failures
+
+
 SCENARIOS = {
     "boot": {"prepare": prepare_boot, "check": check_boot},
+    "menu": {"prepare": prepare_menu, "check": check_menu},
+    "empty": {"prepare": prepare_empty, "check": check_empty},
 }
 
 
@@ -240,7 +374,7 @@ def preflight():
 
 
 def main(argv):
-    names = argv or ["boot"]
+    names = list(argv) if argv else list(DEFAULT_SCENARIOS)
     unknown = [name for name in names if name not in SCENARIOS]
     if unknown:
         available = ", ".join(SCENARIOS)
@@ -267,9 +401,10 @@ def main(argv):
             ok, failures, result_text, scenario_dir = run_scenario(
                 name, SCENARIOS[name], ELF_PATH, done_addr
             )
-        except (ps2img.ImageError, OSError, ValueError) as exc:
+        except (ps2img.ImageError, ConvertError, OSError, ValueError) as exc:
             print(f"FAIL {name}")
             print(f"  - {exc}")
+            print(f"  artifacts: {E2E_DIR / name}")
             all_ok = False
             continue
         if ok:

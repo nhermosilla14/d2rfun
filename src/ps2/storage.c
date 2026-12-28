@@ -1,0 +1,244 @@
+#define NEWLIB_PORT_AWARE
+#include <dirent.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "core/simfile.h"
+#include "ps2/storage.h"
+
+#define STORAGE_SONGS_PATH "mass:/D2R/SONGS"
+
+static SongEntry g_songs[STORAGE_MAX_SONGS];
+static int g_count;
+/* Large buffers stay off the EE stack during scans. */
+static char g_text[SIM_MAX_TEXT_SIZE];
+static Chart g_chart;
+
+static void copy_text(char *dst, size_t size, const char *src)
+{
+    size_t i = 0;
+
+    if (size == 0) {
+        return;
+    }
+    while (i + 1 < size && src[i] != '\0') {
+        dst[i] = src[i];
+        i++;
+    }
+    dst[i] = '\0';
+}
+
+static char lower_char(char ch)
+{
+    if (ch >= 'A' && ch <= 'Z') {
+        return (char)(ch - 'A' + 'a');
+    }
+    return ch;
+}
+
+static int has_sm_extension(const char *name)
+{
+    size_t length = strlen(name);
+
+    if (length <= 3 || name[length - 3] != '.') {
+        return 0;
+    }
+    return lower_char(name[length - 2]) == 's' &&
+           lower_char(name[length - 1]) == 'm';
+}
+
+static int build_song_path(char *out, size_t size, const char *pack,
+                           const char *song)
+{
+    int written;
+
+    if (song == NULL) {
+        written = snprintf(out, size, "%s/%s", STORAGE_SONGS_PATH, pack);
+    } else {
+        written = snprintf(out, size, "%s/%s/%s", STORAGE_SONGS_PATH, pack, song);
+    }
+    return written >= 0 && (size_t)written < size;
+}
+
+static int read_file(const char *path, char *buffer, size_t capacity,
+                     size_t *out_length)
+{
+    FILE *file = fopen(path, "rb");
+    size_t length;
+
+    if (!file) {
+        return 0;
+    }
+    length = fread(buffer, 1, capacity, file);
+    fclose(file);
+    *out_length = length;
+    return 1;
+}
+
+static int compare_ci(const char *a, const char *b)
+{
+    while (*a != '\0' && *b != '\0') {
+        char ca = lower_char(*a);
+        char cb = lower_char(*b);
+        if (ca != cb) {
+            return (unsigned char)ca - (unsigned char)cb;
+        }
+        a++;
+        b++;
+    }
+    return (unsigned char)lower_char(*a) - (unsigned char)lower_char(*b);
+}
+
+static int compare_songs(const SongEntry *a, const SongEntry *b)
+{
+    int diff = compare_ci(a->title, b->title);
+    if (diff != 0) {
+        return diff;
+    }
+    return strcmp(a->folder, b->folder);
+}
+
+static void sort_songs(void)
+{
+    int i;
+
+    for (i = 1; i < g_count; i++) {
+        SongEntry current = g_songs[i];
+        int j = i - 1;
+
+        while (j >= 0 && compare_songs(&g_songs[j], &current) > 0) {
+            g_songs[j + 1] = g_songs[j];
+            j--;
+        }
+        g_songs[j + 1] = current;
+    }
+}
+
+static void add_song(const char *song, const char *sm_name, const char *folder,
+                     size_t text_length)
+{
+    SongEntry *entry;
+    SimError error;
+
+    if (g_count >= STORAGE_MAX_SONGS) {
+        return;
+    }
+    entry = &g_songs[g_count];
+    memset(entry, 0, sizeof(*entry));
+    copy_text(entry->folder, sizeof(entry->folder), folder);
+    copy_text(entry->sm_name, sizeof(entry->sm_name), sm_name);
+
+    error = sim_parse(g_text, text_length, &g_chart);
+    if (error == SIM_OK) {
+        copy_text(entry->artist, sizeof(entry->artist), g_chart.artist);
+        if (g_chart.title[0] != '\0') {
+            copy_text(entry->title, sizeof(entry->title), g_chart.title);
+        } else {
+            copy_text(entry->title, sizeof(entry->title), song);
+        }
+    } else {
+        copy_text(entry->title, sizeof(entry->title), song);
+    }
+    g_count++;
+}
+
+static void scan_song(const char *pack, const char *song)
+{
+    char song_path[STORAGE_FOLDER_LEN];
+    char sm_path[STORAGE_FOLDER_LEN];
+    char sm_name[STORAGE_SM_NAME_LEN];
+    DIR *dir;
+    struct dirent *entry;
+    size_t text_length = 0;
+    int found = 0;
+    int written;
+
+    if (!build_song_path(song_path, sizeof(song_path), pack, song)) {
+        return;
+    }
+    dir = opendir(song_path);
+    if (!dir) {
+        return;
+    }
+    while ((entry = readdir(dir)) != NULL) {
+        if (entry->d_name[0] == '.') {
+            continue;
+        }
+        if (!has_sm_extension(entry->d_name)) {
+            continue;
+        }
+        if (strlen(entry->d_name) >= sizeof(sm_name)) {
+            continue;
+        }
+        written = snprintf(sm_path, sizeof(sm_path), "%s/%s", song_path,
+                           entry->d_name);
+        if (written < 0 || (size_t)written >= sizeof(sm_path)) {
+            continue;
+        }
+        if (!read_file(sm_path, g_text, sizeof(g_text), &text_length)) {
+            continue;
+        }
+        copy_text(sm_name, sizeof(sm_name), entry->d_name);
+        found = 1;
+        break;
+    }
+    closedir(dir);
+    if (found) {
+        add_song(song, sm_name, song_path, text_length);
+    }
+}
+
+static void scan_pack(const char *pack)
+{
+    char pack_path[STORAGE_FOLDER_LEN];
+    DIR *dir;
+    struct dirent *entry;
+
+    if (!build_song_path(pack_path, sizeof(pack_path), pack, NULL)) {
+        return;
+    }
+    dir = opendir(pack_path);
+    if (!dir) {
+        return;
+    }
+    while ((entry = readdir(dir)) != NULL && g_count < STORAGE_MAX_SONGS) {
+        if (entry->d_name[0] == '.') {
+            continue;
+        }
+        scan_song(pack, entry->d_name);
+    }
+    closedir(dir);
+}
+
+void storage_scan(void)
+{
+    DIR *dir;
+    struct dirent *entry;
+
+    g_count = 0;
+    dir = opendir(STORAGE_SONGS_PATH);
+    if (!dir) {
+        return;
+    }
+    while ((entry = readdir(dir)) != NULL && g_count < STORAGE_MAX_SONGS) {
+        if (entry->d_name[0] == '.') {
+            continue;
+        }
+        scan_pack(entry->d_name);
+    }
+    closedir(dir);
+    sort_songs();
+}
+
+int storage_count(void)
+{
+    return g_count;
+}
+
+const SongEntry *storage_song(int index)
+{
+    if (index < 0 || index >= g_count) {
+        return NULL;
+    }
+    return &g_songs[index];
+}

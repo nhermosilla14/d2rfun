@@ -18,7 +18,13 @@ void render_end(void);
  * (2 or 3 for normal text); newlines advance to the next line at x. */
 void render_text(int x, int y, int scale, u32 color, const char *format, ...);
 
-/* Boot status screen: title, module results, USB state and footer. */
-void render_boot_screen(void);
+/* Song list: header, up to 8 visible rows around the selection, hints. */
+void render_song_list(int count, int selected);
+
+/* Gameplay placeholder: title, four tinted lane receptors and footer. */
+void render_gameplay(const char *title);
+
+/* Centered message screen with a warn title and wrapped detail text. */
+void render_message(const char *title, const char *detail);
 
 #endif

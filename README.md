@@ -2,7 +2,7 @@
 
 D2R is an open-source dance rhythm game for the PlayStation 2, in the spirit of Dance Dance Revolution. It plays StepMania-format songs loaded from a USB drive and supports USB dance mats as well as regular PS2 controllers and controller-port dance mats. It is built with [PS2SDK](https://github.com/ps2dev/ps2sdk).
 
-> **Status:** early development. The repository currently builds a PS2 ELF with an embedded IOP boot stack that mounts a USB drive and shows a boot status screen; gameplay is not implemented yet.
+> **Status:** early development. The repository builds a PS2 ELF with an embedded IOP boot stack that mounts a USB drive, scans `D2R/SONGS/` for converted songs and shows a navigable song list; the gameplay screen is a placeholder with no audio, note scrolling or judging yet.
 
 ## Prerequisites
 
@@ -30,7 +30,15 @@ make clean    # removes build output
 
 ## Run
 
-`d2r.elf` is self-contained: the IOP modules it needs (`iomanX`, `fileXio`, the USB mass-storage stack, `audsrv`) are embedded at build time, so no files next to the ELF are required. At boot the game resets the IOP, loads the module stack, waits for the USB drive and shows a boot status screen with the result of each module load and whether the USB drive is mounted (`USB mounted` or `No USB drive`).
+`d2r.elf` is self-contained: the IOP modules it needs (`iomanX`, `fileXio`, the USB mass-storage stack, `audsrv`) are embedded at build time, so no files next to the ELF are required. At boot the game resets the IOP, loads the module stack, waits for the USB drive and scans `mass:/D2R/SONGS/<pack>/<song>/` for song folders with a `.sm` file.
+
+With a prepared USB drive holding at least one converted song, the game shows the song list with each song's `#TITLE` (folder name when empty) and `#ARTIST`:
+
+- D-pad Up/Down moves the selection.
+- Cross (or Start) opens the gameplay screen for the selected song. It is a placeholder that shows the song title and four empty, tinted lane receptors; audio, notes and judging are not implemented yet.
+- Circle (or Select) returns from the gameplay screen to the song list.
+
+Without a USB drive the game shows a "No USB drive" message; with a mounted drive that has no songs it shows "No songs found". Both screens stay responsive.
 
 In PCSX2:
 
@@ -108,9 +116,15 @@ Build and run:
 make && make test-e2e
 ```
 
-`make test-e2e` uses `.venv/bin/python` when it exists. The default scenario is `boot`: `D2R/TEST.TXT` in the USB image runs the `boot` scenario, which logs the module load results and USB state to `D2R/RESULT.TXT`; the test asserts every module loaded, `boot=ok` and `usb=mounted`. Extra scenario names can be passed to `python3 tools/e2e_test.py <scenario>`.
+`make test-e2e` uses `.venv/bin/python` when it exists. By default it runs three scenarios in order, each with its own FAT32 USB image and `D2R/TEST.TXT` pointing at a scenario in the game:
 
-Artifacts are kept under `build/e2e/<scenario>/`: `usb.img`, `gamecfg.ini`, `pcsx2.log` and `pcsx2.out`.
+- `boot`: logs the module load results and USB state to `D2R/RESULT.TXT`; the test asserts every module loaded, `boot=ok` and `usb=mounted`.
+- `menu`: generates two fixture songs (`Alpha`, `Beta`) and converts them with `tools/convert_song.py` into `D2R/SONGS/Test/`. The test asserts the song list reports both titles, that an injected Down then Cross opens the gameplay screen for `Beta`, and that an injected Circle returns to the song list.
+- `empty`: uses a USB image without songs and asserts the game logs the `no_songs` message state.
+
+Extra scenario names can be passed to `python3 tools/e2e_test.py <scenario>`.
+
+Artifacts are kept under `build/e2e/<scenario>/`: `usb.img`, `gamecfg.ini`, `pcsx2.log` and `pcsx2.out` (the `menu` scenario also keeps its generated `src/` and `staging/` fixtures).
 
 ## Project layout
 
@@ -119,9 +133,13 @@ Makefile                   PS2SDK build rules and host/e2e test targets
 requirements-dev.txt       Python packages for the PCSX2 e2e tests
 src/ps2/main.c             Entry point and frame loop
 src/ps2/boot.c/.h          IOP reset, embedded modules, USB mount wait
-src/ps2/render.c/.h        gsKit init, font/arrow textures, text and boot screen
+src/ps2/input.c/.h         libpad polling, button bindings and edge detection
+src/ps2/storage.c/.h       USB song scan (mass:/D2R/SONGS) and song entries
+src/ps2/app.c/.h           Screen state machine: song list, gameplay stub, messages
+src/ps2/render.c/.h        gsKit init, font/arrow textures, song list/gameplay/message screens
 src/ps2/font8x8.h          Public-domain 8x8 bitmap font data
-src/ps2/testmode.c/.h      TEST.TXT scenario runner and RESULT.TXT writer
+src/ps2/testmode.c/.h      TEST.TXT scenario runner, input injection and RESULT.TXT writer
+src/core/input.h           Semantic input bits shared by app and test mode
 src/core/simfile.c/.h      StepMania .sm parser, chart model and beat-to-time mapping
 tools/convert_song.py      StepMania song folder converter
 tools/ps2img.py            FAT32 USB disk image builder/reader

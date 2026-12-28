@@ -1,19 +1,48 @@
+#include <stdint.h>
+
+#include "ps2/app.h"
 #include "ps2/boot.h"
+#include "ps2/input.h"
 #include "ps2/render.h"
+#include "ps2/storage.h"
 #include "ps2/testmode.h"
 
 #define TEST_INDICATOR_COLOR RENDER_RGB(255, 200, 80)
+
+static void render_app(void)
+{
+    switch (app_state()) {
+    case APP_SONG_LIST:
+        render_song_list(storage_count(), app_selected());
+        break;
+    case APP_GAMEPLAY:
+        render_gameplay(app_current_title());
+        break;
+    case APP_MESSAGE:
+        render_message(app_message_title(), app_message_detail());
+        break;
+    }
+}
 
 int main(void)
 {
     ps2_boot();
     render_init();
+    input_init();
+    app_init();
     testmode_init();
 
     for (;;) {
+        uint32_t held;
+        uint32_t inject;
+
+        input_poll();
+        held = input_state();
+        inject = testmode_take_pressed();
+        app_update(input_pressed() | inject, held | inject);
         testmode_tick();
         render_begin();
-        render_boot_screen();
+        render_app();
         if (testmode_active()) {
             render_text(RENDER_WIDTH - 80, 12, 2, TEST_INDICATOR_COLOR, "TEST");
         }

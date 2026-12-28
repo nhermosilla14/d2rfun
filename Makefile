@@ -6,11 +6,13 @@ GEN_DIR = build/gen
 GEN_SRCS = $(addprefix $(GEN_DIR)/,$(addsuffix _irx.c,$(IRX_MODULES)))
 GEN_OBJS = $(GEN_SRCS:.c=.o)
 
-EE_OBJS = src/ps2/main.o src/ps2/boot.o src/ps2/render.o src/ps2/testmode.o $(GEN_OBJS)
+EE_OBJS = src/ps2/main.o src/ps2/boot.o src/ps2/render.o src/ps2/input.o \
+	src/ps2/storage.o src/ps2/app.o src/ps2/testmode.o src/core/simfile.o \
+	$(GEN_OBJS)
 EE_INCS += -Isrc -I$(GSKIT)/include
 EE_LDFLAGS += -L$(GSKIT)/lib
 EE_CFLAGS += -Wall -Wextra
-EE_LIBS = -lgskit -ldmakit -lfileXio -lpatches -ldebug
+EE_LIBS = -lgskit -ldmakit -lpad -lfileXio -lpatches -ldebug
 
 PYTHON_E2E := $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
 

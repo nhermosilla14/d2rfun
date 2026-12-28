@@ -4,9 +4,9 @@
 
 #include <gsKit.h>
 
-#include "ps2/boot.h"
 #include "ps2/font8x8.h"
 #include "ps2/render.h"
+#include "ps2/storage.h"
 
 #define FONT_ATLAS_WIDTH 128
 #define FONT_ATLAS_HEIGHT 64
@@ -18,23 +18,34 @@
 #define COLOR_TITLE RENDER_RGB(255, 224, 102)
 #define COLOR_TEXT RENDER_RGB(235, 235, 235)
 #define COLOR_DIM RENDER_RGB(140, 145, 160)
-#define COLOR_OK RENDER_RGB(120, 230, 120)
-#define COLOR_FAIL RENDER_RGB(255, 100, 100)
 #define COLOR_WARN RENDER_RGB(255, 200, 80)
-#define COLOR_ARROW RENDER_RGB(90, 200, 255)
+#define COLOR_HIGHLIGHT RENDER_RGB(46, 70, 130)
+#define COLOR_LANE_LEFT RENDER_RGB(255, 70, 220)
+#define COLOR_LANE_DOWN RENDER_RGB(70, 220, 255)
+#define COLOR_LANE_UP RENDER_RGB(90, 230, 110)
+#define COLOR_LANE_RIGHT RENDER_RGB(255, 160, 50)
 
 #define TITLE_SCALE 3
 #define TITLE_Y 24
-#define ARROW_DRAW_SIZE 48
-#define ARROW_X 216
-#define ARROW_Y 24
-#define STATUS_Y 72
-#define MODULES_Y 108
-#define MODULE_LINE_HEIGHT 18
-#define MODULE_NAME_X 56
-#define MODULE_STATE_X 360
-#define USB_Y 344
 #define FOOTER_Y 412
+
+#define LIST_VISIBLE_ROWS 8
+#define LIST_ROW_HEIGHT 38
+#define LIST_BAR_X 32
+#define LIST_BAR_WIDTH 576
+#define LIST_TEXT_X 56
+#define LIST_MAX_CHARS 34
+
+#define MESSAGE_MARGIN_X 24
+#define MESSAGE_TITLE_SCALE 3
+#define MESSAGE_TITLE_Y 150
+#define MESSAGE_DETAIL_Y 210
+
+#define LANE_WIDTH 72
+#define LANE_GAP 12
+#define LANE_FIRST_X 158
+#define RECEPTOR_Y 56
+#define RECEPTOR_SIZE 72
 
 static GSGLOBAL *g_gs;
 static GSTEXTURE g_font_tex;
@@ -119,6 +130,85 @@ static void render_text_centered(int y, int scale, u32 color, const char *text)
 {
     int width = (int)strlen(text) * GLYPH_SIZE * scale;
     render_text((RENDER_WIDTH - width) / 2, y, scale, color, "%s", text);
+}
+
+static void format_truncated(char *dst, size_t size, const char *src, int max_chars)
+{
+    size_t length = strlen(src);
+
+    if (size == 0) {
+        return;
+    }
+    if (length <= (size_t)max_chars) {
+        snprintf(dst, size, "%s", src);
+        return;
+    }
+    if (max_chars <= 3) {
+        snprintf(dst, size, "%.*s", max_chars, src);
+        return;
+    }
+    snprintf(dst, size, "%.*s...", max_chars - 3, src);
+}
+
+/* Centers words greedily below *y and advances *y past the last line. */
+static void render_text_centered_wrapped(int *y, int scale, u32 color,
+                                         const char *text)
+{
+    int char_width = GLYPH_SIZE * scale;
+    int max_chars = (RENDER_WIDTH - 2 * MESSAGE_MARGIN_X) / char_width;
+    int line_height = char_width + 6;
+    char line[128];
+    size_t length = 0;
+    const char *cursor = text;
+
+    if (max_chars < 1) {
+        max_chars = 1;
+    }
+    while (*cursor != '\0') {
+        const char *word;
+        size_t word_len;
+
+        if (*cursor == '\n') {
+            if (length > 0) {
+                line[length] = '\0';
+                render_text_centered(*y, scale, color, line);
+                *y += line_height;
+                length = 0;
+            }
+            cursor++;
+            continue;
+        }
+        while (*cursor == ' ' || *cursor == '\t') {
+            cursor++;
+        }
+        if (*cursor == '\0') {
+            break;
+        }
+        word = cursor;
+        while (*cursor != '\0' && *cursor != ' ' && *cursor != '\t' &&
+               *cursor != '\n') {
+            cursor++;
+        }
+        word_len = (size_t)(cursor - word);
+        if (length > 0 && length + 1 + word_len > (size_t)max_chars) {
+            line[length] = '\0';
+            render_text_centered(*y, scale, color, line);
+            *y += line_height;
+            length = 0;
+        }
+        if (word_len > (size_t)max_chars) {
+            word_len = (size_t)max_chars;
+        }
+        if (length > 0) {
+            line[length++] = ' ';
+        }
+        memcpy(line + length, word, word_len);
+        length += word_len;
+    }
+    if (length > 0) {
+        line[length] = '\0';
+        render_text_centered(*y, scale, color, line);
+    }
 }
 
 void render_init(void)
@@ -206,40 +296,79 @@ void render_text(int x, int y, int scale, u32 color, const char *format, ...)
     }
 }
 
-void render_boot_screen(void)
+void render_song_list(int count, int selected)
 {
-    const int title_width = 3 * GLYPH_SIZE * TITLE_SCALE;
-    int index;
-    int y;
+    int visible = count < LIST_VISIBLE_ROWS ? count : LIST_VISIBLE_ROWS;
+    int first = 0;
+    int top;
+    int row;
+    char title[LIST_MAX_CHARS + 4];
+    char artist[LIST_MAX_CHARS + 4];
 
-    render_text((RENDER_WIDTH - title_width) / 2, TITLE_Y, TITLE_SCALE, COLOR_TITLE, "D2R");
-    gsKit_prim_sprite_texture(g_gs, &g_arrow_tex, (float)ARROW_X, (float)ARROW_Y, 0.0f, 0.0f,
-                              (float)(ARROW_X + ARROW_DRAW_SIZE),
-                              (float)(ARROW_Y + ARROW_DRAW_SIZE), (float)ARROW_SIZE,
-                              (float)ARROW_SIZE, 1, tint_rgbaq(COLOR_ARROW));
+    render_text_centered(TITLE_Y, TITLE_SCALE, COLOR_TITLE, "D2R");
 
-    render_text_centered(STATUS_Y, 2, boot_ok() ? COLOR_OK : COLOR_FAIL, boot_status_text());
+    if (count > LIST_VISIBLE_ROWS) {
+        first = selected - (LIST_VISIBLE_ROWS - 1);
+        if (first < 0) {
+            first = 0;
+        }
+        if (first > count - LIST_VISIBLE_ROWS) {
+            first = count - LIST_VISIBLE_ROWS;
+        }
+    }
+    top = (RENDER_HEIGHT - visible * LIST_ROW_HEIGHT) / 2;
 
-    y = MODULES_Y;
-    for (index = 0; index < boot_module_count(); index++) {
-        const struct boot_module_result *module = boot_module(index);
-        if (!module) {
+    for (row = 0; row < visible; row++) {
+        int index = first + row;
+        const SongEntry *song = storage_song(index);
+        int y;
+
+        if (!song) {
             continue;
         }
-        render_text(MODULE_NAME_X, y, 2, COLOR_TEXT, "%s", module->name);
-        if (module->ok) {
-            render_text(MODULE_STATE_X, y, 2, COLOR_OK, "ok");
-        } else {
-            render_text(MODULE_STATE_X, y, 2, COLOR_FAIL, "fail %d/%d", module->id,
-                        module->result);
+        y = top + row * LIST_ROW_HEIGHT;
+        if (index == selected) {
+            gsKit_prim_sprite(g_gs, (float)LIST_BAR_X, (float)y,
+                              (float)(LIST_BAR_X + LIST_BAR_WIDTH),
+                              (float)(y + LIST_ROW_HEIGHT), 0,
+                              to_rgbaq(COLOR_HIGHLIGHT));
         }
-        y += MODULE_LINE_HEIGHT;
+        format_truncated(title, sizeof(title), song->title, LIST_MAX_CHARS);
+        format_truncated(artist, sizeof(artist), song->artist, LIST_MAX_CHARS);
+        render_text(LIST_TEXT_X, y + 2, 2, COLOR_TEXT, "%s", title);
+        if (artist[0] != '\0') {
+            render_text(LIST_TEXT_X, y + 20, 2, COLOR_DIM, "%s", artist);
+        }
     }
+    render_text_centered(FOOTER_Y, 2, COLOR_DIM, "Up/Down: select   Cross: play");
+}
 
-    if (boot_usb_mounted()) {
-        render_text_centered(USB_Y, 2, COLOR_OK, "USB mounted");
-    } else {
-        render_text_centered(USB_Y, 2, COLOR_WARN, "No USB drive");
+void render_gameplay(const char *title)
+{
+    static const u32 lane_colors[4] = {
+        COLOR_LANE_LEFT, COLOR_LANE_DOWN, COLOR_LANE_UP, COLOR_LANE_RIGHT
+    };
+    char truncated[40];
+    int lane;
+
+    format_truncated(truncated, sizeof(truncated), title, LIST_MAX_CHARS + 2);
+    render_text(24, 16, 2, COLOR_TEXT, "%s", truncated);
+
+    for (lane = 0; lane < 4; lane++) {
+        int x = LANE_FIRST_X + lane * (LANE_WIDTH + LANE_GAP);
+        gsKit_prim_sprite_texture(g_gs, &g_arrow_tex, (float)x, (float)RECEPTOR_Y,
+                                  0.0f, 0.0f, (float)(x + RECEPTOR_SIZE),
+                                  (float)(RECEPTOR_Y + RECEPTOR_SIZE),
+                                  (float)ARROW_SIZE, (float)ARROW_SIZE, 1,
+                                  tint_rgbaq(lane_colors[lane]));
     }
-    render_text_centered(FOOTER_Y, 2, COLOR_DIM, "Boot status");
+    render_text_centered(FOOTER_Y, 2, COLOR_DIM, "Circle: back");
+}
+
+void render_message(const char *title, const char *detail)
+{
+    int y = MESSAGE_DETAIL_Y;
+
+    render_text_centered(MESSAGE_TITLE_Y, MESSAGE_TITLE_SCALE, COLOR_WARN, title);
+    render_text_centered_wrapped(&y, 2, COLOR_TEXT, detail);
 }

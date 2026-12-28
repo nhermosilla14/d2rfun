@@ -4,7 +4,10 @@
 
 #include <tamtypes.h>
 
+#include "core/input.h"
+#include "ps2/app.h"
 #include "ps2/boot.h"
+#include "ps2/storage.h"
 #include "ps2/testmode.h"
 
 /* Read by the PCSX2 harness over PINE; keep both symbols non-static. */
@@ -14,16 +17,32 @@ char g_test_result[2048];
 #define TEST_TEXT_PATH "mass:/D2R/TEST.TXT"
 #define TEST_RESULT_PATH "mass:/D2R/RESULT.TXT"
 #define TEST_SCENARIO_LENGTH 64
+#define TEST_TIMEOUT_FRAMES 900
+#define TEST_DELAY_FRAMES 2
 
 enum test_state {
     TEST_STATE_OFF = 0,
     TEST_STATE_PENDING,
+    TEST_STATE_RUNNING,
     TEST_STATE_DONE
+};
+
+enum test_phase {
+    PHASE_MENU_WAIT_LIST = 0,
+    PHASE_MENU_DOWN_DELAY,
+    PHASE_MENU_WAIT_GAMEPLAY,
+    PHASE_MENU_GAMEPLAY_DELAY,
+    PHASE_MENU_BACK_WAIT,
+    PHASE_EMPTY_WAIT_MESSAGE
 };
 
 static int g_state = TEST_STATE_OFF;
 static char g_scenario[TEST_SCENARIO_LENGTH];
 static char g_events[2048];
+static uint32_t g_inject;
+static int g_phase;
+static int g_wait;
+static int g_frames;
 
 static int append_event(char *buffer, size_t capacity, int length, const char *format, ...)
 {
@@ -43,6 +62,21 @@ static int append_event(char *buffer, size_t capacity, int length, const char *f
         return (int)capacity - 1;
     }
     return length + written;
+}
+
+static void add_event(const char *format, ...)
+{
+    va_list args;
+    size_t length = strlen(g_events);
+    size_t remaining;
+
+    if (length >= sizeof(g_events)) {
+        return;
+    }
+    remaining = sizeof(g_events) - length;
+    va_start(args, format);
+    vsnprintf(g_events + length, remaining, format, args);
+    va_end(args);
 }
 
 static void trim_line(char *line)
@@ -129,22 +163,108 @@ static void finish_test(void)
     g_state = TEST_STATE_DONE;
 }
 
-static void run_scenario(void)
+static void queue_press(uint32_t bits)
+{
+    g_inject = bits;
+}
+
+static void log_song_list(void)
+{
+    int count = storage_count();
+    int index;
+
+    add_event("screen=songlist songs=%d titles=", count);
+    for (index = 0; index < count; index++) {
+        const SongEntry *song = storage_song(index);
+        if (!song) {
+            continue;
+        }
+        add_event("%s%s", index == 0 ? "" : "|", song->title);
+    }
+    add_event("\n");
+}
+
+static void step_menu(void)
+{
+    switch (g_phase) {
+    case PHASE_MENU_WAIT_LIST:
+        if (app_state() == APP_MESSAGE) {
+            add_event("screen=message reason=%s\n", app_message_reason());
+            finish_test();
+        } else if (app_state() == APP_SONG_LIST) {
+            log_song_list();
+            queue_press(INPUT_DOWN);
+            g_phase = PHASE_MENU_DOWN_DELAY;
+            g_wait = TEST_DELAY_FRAMES;
+        }
+        break;
+    case PHASE_MENU_DOWN_DELAY:
+        if (--g_wait <= 0) {
+            queue_press(INPUT_CONFIRM);
+            g_phase = PHASE_MENU_WAIT_GAMEPLAY;
+        }
+        break;
+    case PHASE_MENU_WAIT_GAMEPLAY:
+        if (app_state() == APP_GAMEPLAY) {
+            add_event("screen=gameplay song=%s\n", app_current_title());
+            g_phase = PHASE_MENU_GAMEPLAY_DELAY;
+            g_wait = TEST_DELAY_FRAMES;
+        }
+        break;
+    case PHASE_MENU_GAMEPLAY_DELAY:
+        if (--g_wait <= 0) {
+            queue_press(INPUT_BACK);
+            g_phase = PHASE_MENU_BACK_WAIT;
+        }
+        break;
+    case PHASE_MENU_BACK_WAIT:
+        if (app_state() == APP_SONG_LIST) {
+            add_event("screen=songlist\n");
+            finish_test();
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+static void step_empty(void)
+{
+    if (app_state() == APP_MESSAGE) {
+        add_event("screen=message reason=%s\n", app_message_reason());
+        finish_test();
+    }
+}
+
+static void start_scenario(void)
 {
     g_events[0] = '\0';
+    g_inject = INPUT_NONE;
+    g_phase = 0;
+    g_wait = 0;
+    g_frames = 0;
+
     if (strcmp(g_scenario, "boot") == 0) {
         build_boot_events();
+        finish_test();
+    } else if (strcmp(g_scenario, "menu") == 0 || strcmp(g_scenario, "empty") == 0) {
+        g_state = TEST_STATE_RUNNING;
     } else {
         append_event(g_events, sizeof(g_events), 0, "scenario_unknown=%s\n", g_scenario);
+        finish_test();
     }
-    finish_test();
 }
 
 void testmode_init(void)
 {
     g_test_done = 0;
     g_test_result[0] = '\0';
+    g_events[0] = '\0';
     g_scenario[0] = '\0';
+    g_inject = INPUT_NONE;
+    g_phase = 0;
+    g_wait = 0;
+    g_frames = 0;
     g_state = TEST_STATE_OFF;
     load_scenario();
 }
@@ -152,7 +272,22 @@ void testmode_init(void)
 void testmode_tick(void)
 {
     if (g_state == TEST_STATE_PENDING) {
-        run_scenario();
+        start_scenario();
+        return;
+    }
+    if (g_state != TEST_STATE_RUNNING) {
+        return;
+    }
+    g_frames++;
+    if (g_frames > TEST_TIMEOUT_FRAMES) {
+        add_event("timeout=1\n");
+        finish_test();
+        return;
+    }
+    if (strcmp(g_scenario, "menu") == 0) {
+        step_menu();
+    } else if (strcmp(g_scenario, "empty") == 0) {
+        step_empty();
     }
 }
 
@@ -164,4 +299,12 @@ int testmode_active(void)
 const char *testmode_scenario(void)
 {
     return g_scenario;
+}
+
+uint32_t testmode_take_pressed(void)
+{
+    uint32_t bits = g_inject;
+
+    g_inject = INPUT_NONE;
+    return bits;
 }
