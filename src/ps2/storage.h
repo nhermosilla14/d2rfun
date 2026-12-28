@@ -12,6 +12,7 @@ typedef struct {
     char artist[SIM_ARTIST_LEN];
     char folder[STORAGE_FOLDER_LEN];
     char sm_name[STORAGE_SM_NAME_LEN];
+    char music[SIM_MUSIC_NAME_LEN];
 } SongEntry;
 
 /* Scans mass:/D2R/SONGS/<pack>/<song>/ and fills the song table, sorted by

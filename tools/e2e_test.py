@@ -25,7 +25,8 @@ PINE_TIMEOUT = 20.0
 DONE_TIMEOUT = 120.0
 POLL_INTERVAL = 0.1
 STOP_TIMEOUT = 5.0
-DEFAULT_SCENARIOS = ("boot", "menu", "empty")
+DEFAULT_SCENARIOS = ("boot", "menu", "empty", "audio")
+FIXTURE_DURATION = 3.0
 
 REQUIRED_BOOT_MODULES = (
     "sbv",
@@ -120,7 +121,7 @@ def write_sine_wav(path, frequency=440.0, duration=0.75):
         wav.writeframes(bytes(samples))
 
 
-def prepare_menu(scenario_dir):
+def prepare_songs(scenario_dir, scenario_name):
     src_root = scenario_dir / "src"
     staging_root = scenario_dir / "staging"
     for path in (src_root, staging_root):
@@ -134,16 +135,26 @@ def prepare_menu(scenario_dir):
         (song_dir / f"{name}.sm").write_text(
             SONG_TEMPLATE.format(name=name), encoding="utf-8"
         )
-        write_sine_wav(song_dir / "audio.wav", frequency=frequency)
+        write_sine_wav(
+            song_dir / "audio.wav", frequency=frequency, duration=FIXTURE_DURATION
+        )
         convert_song(song_dir, staging_root, pack="Test")
 
-    files = {"D2R/TEST.TXT": b"menu\n"}
+    files = {"D2R/TEST.TXT": f"{scenario_name}\n".encode("ascii")}
     songs_root = staging_root / "D2R" / "SONGS"
     for path in sorted(songs_root.rglob("*")):
         if path.is_file():
             relative = path.relative_to(staging_root).as_posix()
             files[relative] = path.read_bytes()
     return files
+
+
+def prepare_menu(scenario_dir):
+    return prepare_songs(scenario_dir, "menu")
+
+
+def prepare_audio(scenario_dir):
+    return prepare_songs(scenario_dir, "audio")
 
 
 def prepare_empty(_scenario_dir):
@@ -219,10 +230,70 @@ def check_empty(events, _lines):
     return failures
 
 
+def check_audio(events, _lines):
+    failures = []
+
+    def find(predicate):
+        for index, event in enumerate(events):
+            if predicate(event):
+                return index, event
+        return None, None
+
+    gameplay_index, gameplay = find(lambda event: event.get("screen") == "gameplay")
+    if gameplay_index is None:
+        failures.append("expected a screen=gameplay event")
+    elif gameplay.get("song") != "Alpha":
+        failures.append(
+            f"gameplay event: expected song=Alpha, got {gameplay.get('song')!r}"
+        )
+
+    started_index, _ = find(lambda event: event.get("audio") == "started")
+    if started_index is None:
+        failures.append("expected an audio=started event")
+
+    clock_index, clock = find(lambda event: event.get("audio") == "clock")
+    if clock_index is None:
+        failures.append("expected an audio=clock event")
+    else:
+        try:
+            clock_time = float(clock.get("time", ""))
+        except ValueError:
+            failures.append(
+                f"audio=clock event: invalid time {clock.get('time')!r}"
+            )
+        else:
+            if clock_time < 1.0:
+                failures.append(f"audio=clock time {clock_time:.3f} is below 1.0")
+            if clock_time > FIXTURE_DURATION:
+                failures.append(
+                    f"audio=clock time {clock_time:.3f} exceeds fixture duration "
+                    f"{FIXTURE_DURATION:.1f}"
+                )
+
+    stopped_index, _ = find(lambda event: event.get("audio") == "stopped")
+    if stopped_index is None:
+        failures.append("expected an audio=stopped event")
+
+    indices = [gameplay_index, started_index, clock_index, stopped_index]
+    if all(index is not None for index in indices) and indices != sorted(indices):
+        failures.append(
+            "expected events in order: gameplay, audio=started, audio=clock, "
+            "audio=stopped"
+        )
+
+    last = events[-1] if events else {}
+    if last.get("screen") != "songlist":
+        failures.append(
+            f"last event: expected screen=songlist, got {last.get('screen')!r}"
+        )
+    return failures
+
+
 SCENARIOS = {
     "boot": {"prepare": prepare_boot, "check": check_boot},
     "menu": {"prepare": prepare_menu, "check": check_menu},
     "empty": {"prepare": prepare_empty, "check": check_empty},
+    "audio": {"prepare": prepare_audio, "check": check_audio},
 }
 
 

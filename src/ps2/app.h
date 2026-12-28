@@ -14,7 +14,8 @@ typedef enum {
 typedef enum {
     APP_MESSAGE_NONE = 0,
     APP_MESSAGE_NO_USB,
-    APP_MESSAGE_NO_SONGS
+    APP_MESSAGE_NO_SONGS,
+    APP_MESSAGE_AUDIO_ERROR
 } AppMessage;
 
 /* Scans storage and selects the initial screen from the boot/USB state. */

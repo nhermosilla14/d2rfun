@@ -2,7 +2,7 @@
 
 D2R is an open-source dance rhythm game for the PlayStation 2, in the spirit of Dance Dance Revolution. It plays StepMania-format songs loaded from a USB drive and supports USB dance mats as well as regular PS2 controllers and controller-port dance mats. It is built with [PS2SDK](https://github.com/ps2dev/ps2sdk).
 
-> **Status:** early development. The repository builds a PS2 ELF with an embedded IOP boot stack that mounts a USB drive, scans `D2R/SONGS/` for converted songs and shows a navigable song list; the gameplay screen is a placeholder with no audio, note scrolling or judging yet.
+> **Status:** early development. The repository builds a PS2 ELF with an embedded IOP boot stack that mounts a USB drive, scans `D2R/SONGS/` for converted songs and shows a navigable song list; selecting a song streams its WAV audio, while the gameplay screen is still a placeholder without note scrolling or judging yet.
 
 ## Prerequisites
 
@@ -35,8 +35,9 @@ make clean    # removes build output
 With a prepared USB drive holding at least one converted song, the game shows the song list with each song's `#TITLE` (folder name when empty) and `#ARTIST`:
 
 - D-pad Up/Down moves the selection.
-- Cross (or Start) opens the gameplay screen for the selected song. It is a placeholder that shows the song title and four empty, tinted lane receptors; audio, notes and judging are not implemented yet.
-- Circle (or Select) returns from the gameplay screen to the song list.
+- Cross (or Start) opens the gameplay screen and starts streaming the selected song's WAV (`#MUSIC`) from its folder. The screen is still a placeholder that shows the song title and four empty, tinted lane receptors; note scrolling and judging are not implemented yet.
+- Circle (or Select) stops the audio and returns from the gameplay screen to the song list.
+- If the WAV cannot be opened or is not PCM, 2-channel, 44100 Hz, 16-bit audio, an "Audio error" message shows the reason; Cross or Circle returns to the song list.
 
 Without a USB drive the game shows a "No USB drive" message; with a mounted drive that has no songs it shows "No songs found". Both screens stay responsive.
 
@@ -93,6 +94,7 @@ make test
 
 - `tests/host/test_simfile.c` covers the simfile parser and beat-to-time mapping: metadata, `#MUSIC` basename, offset sign, BPM segments, stops, row counts, chords, skipped symbols, comments and CRLF, error codes and fixed limits.
 - `tests/host/test_gameplay.c` covers gameplay rules: judgement windows, names and scores, press handling (earliest-note priority, lane isolation, chords, ignored presses), miss marking with `max_out` draining, combo and max combo, the finish predicate, autoplay over a parsed fixture chart and a constructed chart, and reset on `gameplay_init`.
+- `tests/host/test_wav.c` covers the WAV header validator: canonical headers, unknown chunks and odd-size padding, `fmt ` after `data`, prefix buffers where the data payload extends past the buffer, unsupported formats and format/truncation errors.
 - `tests/test_convert_song.py` covers the song converter: WAV-only songs, sanitization, overwrite and atomic failure, error cases, and `ffmpeg` conversion. OGG/MP3 and non-conforming WAV tests use `ffmpeg` when it is installed and are skipped otherwise.
 
 ### PCSX2 end-to-end test
@@ -117,15 +119,16 @@ Build and run:
 make && make test-e2e
 ```
 
-`make test-e2e` uses `.venv/bin/python` when it exists. By default it runs three scenarios in order, each with its own FAT32 USB image and `D2R/TEST.TXT` pointing at a scenario in the game:
+`make test-e2e` uses `.venv/bin/python` when it exists. By default it runs four scenarios in order, each with its own FAT32 USB image and `D2R/TEST.TXT` pointing at a scenario in the game:
 
 - `boot`: logs the module load results and USB state to `D2R/RESULT.TXT`; the test asserts every module loaded, `boot=ok` and `usb=mounted`.
-- `menu`: generates two fixture songs (`Alpha`, `Beta`) and converts them with `tools/convert_song.py` into `D2R/SONGS/Test/`. The test asserts the song list reports both titles, that an injected Down then Cross opens the gameplay screen for `Beta`, and that an injected Circle returns to the song list.
+- `menu`: generates two fixture songs (`Alpha`, `Beta`) with 3 s sine WAVs and converts them with `tools/convert_song.py` into `D2R/SONGS/Test/`. The test asserts the song list reports both titles, that an injected Down then Cross opens the gameplay screen for `Beta`, and that an injected Circle returns to the song list.
 - `empty`: uses a USB image without songs and asserts the game logs the `no_songs` message state.
+- `audio`: uses the same fixture songs, opens `Alpha` from the song list and asserts the game reports `audio=started`, an `audio=clock` position of at least 1.0 s and at most the 3 s fixture duration, `audio=stopped` after Circle, and a final song list state.
 
 Extra scenario names can be passed to `python3 tools/e2e_test.py <scenario>`.
 
-Artifacts are kept under `build/e2e/<scenario>/`: `usb.img`, `gamecfg.ini`, `pcsx2.log` and `pcsx2.out` (the `menu` scenario also keeps its generated `src/` and `staging/` fixtures).
+Artifacts are kept under `build/e2e/<scenario>/`: `usb.img`, `gamecfg.ini`, `pcsx2.log` and `pcsx2.out` (the `menu` and `audio` scenarios also keep their generated `src/` and `staging/` fixtures).
 
 ## Project layout
 
@@ -137,18 +140,21 @@ src/ps2/boot.c/.h          IOP reset, embedded modules, USB mount wait
 src/ps2/input.c/.h         libpad polling, button bindings and edge detection
 src/ps2/storage.c/.h       USB song scan (mass:/D2R/SONGS) and song entries
 src/ps2/app.c/.h           Screen state machine: song list, gameplay stub, messages
+src/ps2/audio.c/.h         audsrv streaming thread and audio-derived song clock
 src/ps2/render.c/.h        gsKit init, font/arrow textures, song list/gameplay/message screens
 src/ps2/font8x8.h          Public-domain 8x8 bitmap font data
 src/ps2/testmode.c/.h      TEST.TXT scenario runner, input injection and RESULT.TXT writer
 src/core/input.h           Semantic input bits shared by app and test mode
 src/core/simfile.c/.h      StepMania .sm parser, chart model and beat-to-time mapping
 src/core/gameplay.c/.h     Judgement windows, scoring, combo, session end and autoplay rules
+src/core/wav.c/.h          Portable WAV header validator
 tools/convert_song.py      StepMania song folder converter
 tools/ps2img.py            FAT32 USB disk image builder/reader
 tools/pine.py              PINE client for reading EE memory from PCSX2
 tools/e2e_test.py          PCSX2 end-to-end test runner
 tests/host/test_simfile.c  Host tests for the simfile parser and timing
 tests/host/test_gameplay.c Host tests for judgement, scoring and session rules
+tests/host/test_wav.c      Host tests for the WAV header validator
 tests/test_convert_song.py Tests for the song converter
 ```
 

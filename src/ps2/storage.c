@@ -131,6 +131,7 @@ static void add_song(const char *song, const char *sm_name, const char *folder,
     error = sim_parse(g_text, text_length, &g_chart);
     if (error == SIM_OK) {
         copy_text(entry->artist, sizeof(entry->artist), g_chart.artist);
+        copy_text(entry->music, sizeof(entry->music), g_chart.music);
         if (g_chart.title[0] != '\0') {
             copy_text(entry->title, sizeof(entry->title), g_chart.title);
         } else {

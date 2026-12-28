@@ -6,6 +6,7 @@
 
 #include "core/input.h"
 #include "ps2/app.h"
+#include "ps2/audio.h"
 #include "ps2/boot.h"
 #include "ps2/storage.h"
 #include "ps2/testmode.h"
@@ -19,6 +20,8 @@ char g_test_result[2048];
 #define TEST_SCENARIO_LENGTH 64
 #define TEST_TIMEOUT_FRAMES 900
 #define TEST_DELAY_FRAMES 2
+#define TEST_AUDIO_CLOCK_TARGET 1.0f
+#define TEST_AUDIO_CLOCK_FRAMES 600
 
 enum test_state {
     TEST_STATE_OFF = 0,
@@ -33,7 +36,11 @@ enum test_phase {
     PHASE_MENU_WAIT_GAMEPLAY,
     PHASE_MENU_GAMEPLAY_DELAY,
     PHASE_MENU_BACK_WAIT,
-    PHASE_EMPTY_WAIT_MESSAGE
+    PHASE_EMPTY_WAIT_MESSAGE,
+    PHASE_AUDIO_WAIT_LIST,
+    PHASE_AUDIO_WAIT_GAMEPLAY,
+    PHASE_AUDIO_WAIT_CLOCK,
+    PHASE_AUDIO_BACK_WAIT
 };
 
 static int g_state = TEST_STATE_OFF;
@@ -236,6 +243,55 @@ static void step_empty(void)
     }
 }
 
+static void step_audio(void)
+{
+    switch (g_phase) {
+    case PHASE_AUDIO_WAIT_LIST:
+        if (app_state() == APP_MESSAGE) {
+            add_event("screen=message reason=%s\n", app_message_reason());
+            finish_test();
+        } else if (app_state() == APP_SONG_LIST) {
+            log_song_list();
+            queue_press(INPUT_CONFIRM);
+            g_phase = PHASE_AUDIO_WAIT_GAMEPLAY;
+        }
+        break;
+    case PHASE_AUDIO_WAIT_GAMEPLAY:
+        if (app_state() == APP_MESSAGE) {
+            add_event("screen=message reason=%s\n", app_message_reason());
+            finish_test();
+        } else if (app_state() == APP_GAMEPLAY && audio_is_active()) {
+            add_event("screen=gameplay song=%s\n", app_current_title());
+            add_event("audio=started\n");
+            g_wait = 0;
+            g_phase = PHASE_AUDIO_WAIT_CLOCK;
+        }
+        break;
+    case PHASE_AUDIO_WAIT_CLOCK: {
+        float now = audio_song_time();
+
+        if (now >= TEST_AUDIO_CLOCK_TARGET) {
+            add_event("audio=clock time=%.3f\n", (double)now);
+            queue_press(INPUT_BACK);
+            g_phase = PHASE_AUDIO_BACK_WAIT;
+        } else if (++g_wait >= TEST_AUDIO_CLOCK_FRAMES) {
+            add_event("audio=timeout\n");
+            finish_test();
+        }
+        break;
+    }
+    case PHASE_AUDIO_BACK_WAIT:
+        if (app_state() == APP_SONG_LIST && !audio_is_active()) {
+            add_event("audio=stopped\n");
+            add_event("screen=songlist\n");
+            finish_test();
+        }
+        break;
+    default:
+        break;
+    }
+}
+
 static void start_scenario(void)
 {
     g_events[0] = '\0';
@@ -247,7 +303,11 @@ static void start_scenario(void)
     if (strcmp(g_scenario, "boot") == 0) {
         build_boot_events();
         finish_test();
-    } else if (strcmp(g_scenario, "menu") == 0 || strcmp(g_scenario, "empty") == 0) {
+    } else if (strcmp(g_scenario, "menu") == 0 || strcmp(g_scenario, "empty") == 0 ||
+               strcmp(g_scenario, "audio") == 0) {
+        if (strcmp(g_scenario, "audio") == 0) {
+            g_phase = PHASE_AUDIO_WAIT_LIST;
+        }
         g_state = TEST_STATE_RUNNING;
     } else {
         append_event(g_events, sizeof(g_events), 0, "scenario_unknown=%s\n", g_scenario);
@@ -288,6 +348,8 @@ void testmode_tick(void)
         step_menu();
     } else if (strcmp(g_scenario, "empty") == 0) {
         step_empty();
+    } else if (strcmp(g_scenario, "audio") == 0) {
+        step_audio();
     }
 }
 

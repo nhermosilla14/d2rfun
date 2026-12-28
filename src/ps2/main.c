@@ -1,6 +1,7 @@
 #include <stdint.h>
 
 #include "ps2/app.h"
+#include "ps2/audio.h"
 #include "ps2/boot.h"
 #include "ps2/input.h"
 #include "ps2/render.h"
@@ -27,6 +28,7 @@ static void render_app(void)
 int main(void)
 {
     ps2_boot();
+    audio_init();
     render_init();
     input_init();
     app_init();
