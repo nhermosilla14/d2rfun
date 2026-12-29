@@ -25,6 +25,9 @@ static void render_app(void)
     case APP_GAMEPLAY:
         render_gameplay(app_current_title(), app_chart(), app_gameplay(),
                         audio_song_time(), input_state(), app_lane_flash());
+        if (app_gameplay_paused()) {
+            render_pause_menu(app_pause_selected());
+        }
         break;
     case APP_RESULTS:
         render_results(app_current_title(), app_chart(), app_gameplay());

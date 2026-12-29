@@ -14,6 +14,12 @@ int audio_init(void);
  * failure; see audio_error_string()). */
 int audio_start(const char *audio_path);
 
+/* Pauses or resumes the active session: mutes/unmutes audsrv output while
+ * preserving the queued PCM and freezing/resuming the song clock. Safe to
+ * call before audio_start or after audio_stop. */
+void audio_pause(void);
+void audio_resume(void);
+
 /* Stops the active session: mutes audsrv, joins the worker threads with
  * bounded waits, closes the file and clears the session state. Safe to call
  * when no song is playing. The last error message is kept for display. */

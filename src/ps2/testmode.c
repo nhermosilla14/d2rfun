@@ -58,7 +58,23 @@ enum test_phase {
     PHASE_DIFF_DOWN_DELAY,
     PHASE_DIFF_WAIT_GAMEPLAY,
     PHASE_DIFF_WAIT_RESULTS,
-    PHASE_DIFF_WAIT_LIST_AFTER
+    PHASE_DIFF_WAIT_LIST_AFTER,
+    PHASE_PAUSE_WAIT_LIST,
+    PHASE_PAUSE_WAIT_DIFFICULTY,
+    PHASE_PAUSE_WAIT_GAMEPLAY,
+    PHASE_PAUSE_HOLD_BEFORE,
+    PHASE_PAUSE_WAIT_PAUSED,
+    PHASE_PAUSE_HOLD_PAUSED,
+    PHASE_PAUSE_WAIT_RESUMED,
+    PHASE_PAUSE_HOLD_RESUMED,
+    PHASE_PAUSE_WAIT_PAUSED_2,
+    PHASE_PAUSE_DOWN1_DELAY,
+    PHASE_PAUSE_WAIT_RESTARTED,
+    PHASE_PAUSE_HOLD_RESTARTED,
+    PHASE_PAUSE_WAIT_PAUSED_3,
+    PHASE_PAUSE_DOWN_A_DELAY,
+    PHASE_PAUSE_DOWN_B_DELAY,
+    PHASE_PAUSE_WAIT_LIST_AFTER
 };
 
 static int g_state = TEST_STATE_OFF;
@@ -549,6 +565,140 @@ static void step_difficulty(void)
     }
 }
 
+static void step_pause(void)
+{
+    switch (g_phase) {
+    case PHASE_PAUSE_WAIT_LIST:
+        if (app_state() == APP_MESSAGE) {
+            add_event("screen=message reason=%s\n", app_message_reason());
+            finish_test();
+        } else if (app_state() == APP_SONG_LIST) {
+            log_song_list();
+            app_set_autoplay(1);
+            queue_press(INPUT_CONFIRM);
+            g_phase = PHASE_PAUSE_WAIT_DIFFICULTY;
+        }
+        break;
+    case PHASE_PAUSE_WAIT_DIFFICULTY:
+        if (app_state() == APP_MESSAGE) {
+            add_event("screen=message reason=%s\n", app_message_reason());
+            finish_test();
+        } else if (app_state() == APP_DIFFICULTY) {
+            log_difficulty_screen();
+            queue_press(INPUT_CONFIRM);
+            g_phase = PHASE_PAUSE_WAIT_GAMEPLAY;
+        }
+        break;
+    case PHASE_PAUSE_WAIT_GAMEPLAY:
+        if (app_state() == APP_MESSAGE) {
+            add_event("screen=message reason=%s\n", app_message_reason());
+            finish_test();
+        } else if (app_state() == APP_GAMEPLAY) {
+            log_gameplay_screen();
+            g_wait = 45;
+            g_phase = PHASE_PAUSE_HOLD_BEFORE;
+        }
+        break;
+    case PHASE_PAUSE_HOLD_BEFORE:
+        if (--g_wait <= 0) {
+            queue_press(INPUT_START);
+            g_phase = PHASE_PAUSE_WAIT_PAUSED;
+        }
+        break;
+    case PHASE_PAUSE_WAIT_PAUSED:
+        if (app_gameplay_paused()) {
+            add_event("pause=open time=%.3f\n", (double)audio_song_time());
+            g_wait = 30;
+            g_phase = PHASE_PAUSE_HOLD_PAUSED;
+        } else if (app_state() == APP_MESSAGE) {
+            add_event("screen=message reason=%s\n", app_message_reason());
+            finish_test();
+        }
+        break;
+    case PHASE_PAUSE_HOLD_PAUSED:
+        if (--g_wait <= 0) {
+            add_event("pause=held time=%.3f\n", (double)audio_song_time());
+            queue_press(INPUT_CONFIRM);
+            g_phase = PHASE_PAUSE_WAIT_RESUMED;
+        }
+        break;
+    case PHASE_PAUSE_WAIT_RESUMED:
+        if (!app_gameplay_paused() && app_state() == APP_GAMEPLAY) {
+            add_event("pause=resumed time=%.3f\n", (double)audio_song_time());
+            g_wait = 30;
+            g_phase = PHASE_PAUSE_HOLD_RESUMED;
+        }
+        break;
+    case PHASE_PAUSE_HOLD_RESUMED:
+        if (--g_wait <= 0) {
+            add_event("pause=advanced time=%.3f\n", (double)audio_song_time());
+            queue_press(INPUT_START);
+            g_phase = PHASE_PAUSE_WAIT_PAUSED_2;
+        }
+        break;
+    case PHASE_PAUSE_WAIT_PAUSED_2:
+        if (app_gameplay_paused()) {
+            queue_press(INPUT_DOWN);
+            g_wait = 2;
+            g_phase = PHASE_PAUSE_DOWN1_DELAY;
+        }
+        break;
+    case PHASE_PAUSE_DOWN1_DELAY:
+        if (--g_wait <= 0) {
+            queue_press(INPUT_CONFIRM);
+            g_phase = PHASE_PAUSE_WAIT_RESTARTED;
+        }
+        break;
+    case PHASE_PAUSE_WAIT_RESTARTED:
+        if (!app_gameplay_paused() && app_state() == APP_GAMEPLAY) {
+            add_event("pause=restarted time=%.3f\n", (double)audio_song_time());
+            g_wait = 15;
+            g_phase = PHASE_PAUSE_HOLD_RESTARTED;
+        } else if (app_state() == APP_MESSAGE) {
+            add_event("screen=message reason=%s\n", app_message_reason());
+            finish_test();
+        }
+        break;
+    case PHASE_PAUSE_HOLD_RESTARTED:
+        if (--g_wait <= 0) {
+            queue_press(INPUT_START);
+            g_phase = PHASE_PAUSE_WAIT_PAUSED_3;
+        }
+        break;
+    case PHASE_PAUSE_WAIT_PAUSED_3:
+        if (app_gameplay_paused()) {
+            queue_press(INPUT_DOWN);
+            g_wait = 2;
+            g_phase = PHASE_PAUSE_DOWN_A_DELAY;
+        }
+        break;
+    case PHASE_PAUSE_DOWN_A_DELAY:
+        if (--g_wait <= 0) {
+            queue_press(INPUT_DOWN);
+            g_wait = 2;
+            g_phase = PHASE_PAUSE_DOWN_B_DELAY;
+        }
+        break;
+    case PHASE_PAUSE_DOWN_B_DELAY:
+        if (--g_wait <= 0) {
+            queue_press(INPUT_CONFIRM);
+            g_phase = PHASE_PAUSE_WAIT_LIST_AFTER;
+        }
+        break;
+    case PHASE_PAUSE_WAIT_LIST_AFTER:
+        if (app_state() == APP_SONG_LIST) {
+            add_event("screen=songlist\n");
+            finish_test();
+        } else if (app_state() == APP_MESSAGE) {
+            add_event("screen=message reason=%s\n", app_message_reason());
+            finish_test();
+        }
+        break;
+    default:
+        break;
+    }
+}
+
 static void start_scenario(void)
 {
     g_events[0] = '\0';
@@ -562,13 +712,16 @@ static void start_scenario(void)
         finish_test();
     } else if (strcmp(g_scenario, "menu") == 0 || strcmp(g_scenario, "empty") == 0 ||
                strcmp(g_scenario, "audio") == 0 || strcmp(g_scenario, "play") == 0 ||
-               strcmp(g_scenario, "difficulty") == 0) {
+               strcmp(g_scenario, "difficulty") == 0 ||
+               strcmp(g_scenario, "pause") == 0) {
         if (strcmp(g_scenario, "audio") == 0) {
             g_phase = PHASE_AUDIO_WAIT_LIST;
         } else if (strcmp(g_scenario, "play") == 0) {
             g_phase = PHASE_PLAY_WAIT_LIST;
         } else if (strcmp(g_scenario, "difficulty") == 0) {
             g_phase = PHASE_DIFF_WAIT_LIST;
+        } else if (strcmp(g_scenario, "pause") == 0) {
+            g_phase = PHASE_PAUSE_WAIT_LIST;
         }
         g_state = TEST_STATE_RUNNING;
     } else {
@@ -603,7 +756,8 @@ void testmode_tick(void)
     g_frames++;
     {
         int is_long = strcmp(g_scenario, "play") == 0 ||
-                      strcmp(g_scenario, "difficulty") == 0;
+                      strcmp(g_scenario, "difficulty") == 0 ||
+                      strcmp(g_scenario, "pause") == 0;
         int limit = is_long ? TEST_PLAY_TIMEOUT_FRAMES * 2 : TEST_TIMEOUT_FRAMES;
 
         if (g_frames > limit) {
@@ -623,6 +777,8 @@ void testmode_tick(void)
         step_play();
     } else if (strcmp(g_scenario, "difficulty") == 0) {
         step_difficulty();
+    } else if (strcmp(g_scenario, "pause") == 0) {
+        step_pause();
     }
 }
 

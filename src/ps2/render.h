@@ -38,6 +38,9 @@ void render_difficulty(const char *title, const Chart *charts, int count,
 void render_gameplay(const char *title, const Chart *chart, const Gameplay *play,
                      float now, uint32_t held, const float *lane_flash);
 
+/* Translucent pause overlay with RESUME / RESTART / EXIT options. */
+void render_pause_menu(int selected);
+
 /* Results: plaque, song info, score, max combo and judgement counts. */
 void render_results(const char *title, const Chart *chart, const Gameplay *play);
 

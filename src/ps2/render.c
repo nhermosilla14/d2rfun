@@ -649,6 +649,49 @@ void render_gameplay(const char *title, const Chart *chart, const Gameplay *play
                      "START: QUIT");
 }
 
+void render_pause_menu(int selected)
+{
+    static const char *const options[] = {
+        "RESUME", "RESTART", "EXIT TO MENU"
+    };
+    const int panel_x = 150;
+    const int panel_y = 100;
+    const int panel_w = 340;
+    const int panel_h = 224;
+    int index;
+
+    /* Darken the frozen gameplay frame without hiding it. */
+    draw_solid(0.0f, 0.0f, (float)RENDER_WIDTH, (float)RENDER_HEIGHT,
+               RENDER_RGBA(4, 2, 16, 0x58));
+    draw_solid((float)panel_x, (float)panel_y, (float)(panel_x + panel_w),
+               (float)(panel_y + panel_h), RENDER_RGBA(12, 8, 34, 0x70));
+    draw_solid((float)panel_x, (float)panel_y, (float)(panel_x + panel_w),
+               (float)(panel_y + 2), COLOR_PLAQUE_EDGE);
+    draw_solid((float)panel_x, (float)(panel_y + panel_h - 2),
+               (float)(panel_x + panel_w), (float)(panel_y + panel_h),
+               COLOR_PLAQUE_EDGE);
+    draw_solid((float)panel_x, (float)panel_y, (float)(panel_x + 2),
+               (float)(panel_y + panel_h), COLOR_PLAQUE_EDGE);
+    draw_solid((float)(panel_x + panel_w - 2), (float)panel_y,
+               (float)(panel_x + panel_w), (float)(panel_y + panel_h),
+               COLOR_PLAQUE_EDGE);
+    draw_text_outline(RENDER_WIDTH / 2, panel_y + 14, 28, COLOR_YELLOW,
+                      FONT_ALIGN_CENTER, "PAUSED");
+    for (index = 0; index < 3; index++) {
+        int y = panel_y + 66 + index * 46;
+
+        draw_row_box(panel_x + 30, y, panel_w - 60, 38, index == selected);
+        if (index == selected) {
+            draw_text_shadow(RENDER_WIDTH / 2, y + 6, 22, COLOR_WHITE,
+                             FONT_ALIGN_CENTER, options[index]);
+        } else {
+            font_draw(RENDER_WIDTH / 2, y + 6, 22, COLOR_SOFT,
+                      FONT_ALIGN_CENTER, options[index]);
+        }
+    }
+    draw_footer("UP/DOWN: SELECT   CROSS: OK   CIRCLE: RESUME");
+}
+
 void render_results(const char *title, const Chart *chart, const Gameplay *play)
 {
     char song_title[80];

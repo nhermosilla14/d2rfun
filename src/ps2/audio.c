@@ -20,7 +20,7 @@
 #define AUDIO_RING_BYTES (1024 * 1024)
 #define AUDIO_READ_CHUNK 32768
 #define AUDIO_FEED_CHUNK 4096
-#define AUDIO_RING_GUARD_BYTES 4
+#define AUDIO_RING_GUARD_BYTES 4096u
 #define AUDIO_FEEDER_STACK_SIZE (32 * 1024)
 #define AUDIO_READER_STACK_SIZE (128 * 1024)
 #define AUDIO_OUTPUT_RATE 48000u
@@ -46,6 +46,7 @@
 static char g_ring[AUDIO_RING_BYTES] __attribute__((aligned(64)));
 static uint8_t g_reader_stack[AUDIO_READER_STACK_SIZE] __attribute__((aligned(16)));
 static uint8_t g_feeder_stack[AUDIO_FEEDER_STACK_SIZE] __attribute__((aligned(16)));
+static const char g_resume_silence[4] = {0, 0, 0, 0};
 static PcmResampler g_resampler;
 static int16_t g_pcm_out[PCM_OUTPUT_FRAMES * 2];
 static int g_resampler_active;
@@ -61,6 +62,7 @@ static volatile int g_reader_done;
 static volatile int g_failed;
 static volatile int g_finished;
 static volatile int g_paused;
+static volatile int g_user_paused;
 static volatile uint32_t g_ring_head;
 static volatile uint32_t g_ring_tail;
 static volatile uint32_t g_data_bytes;
@@ -289,6 +291,9 @@ static void feeder_thread(void *arg)
     int draining = 0;
     float drain_from = 0.0f;
     uint32_t drain_start_us = 0;
+    int user_pause_active = 0;
+    int drain_user_paused = 0;
+    uint32_t drain_pause_start_us = 0;
 
     (void)arg;
     while (!g_header_ready && !g_failed && !g_stop) {
@@ -324,6 +329,49 @@ static void feeder_thread(void *arg)
         if (g_stop) {
             break;
         }
+        if (g_user_paused) {
+            if (!user_pause_active) {
+                int paused_queued;
+                int paused_consumed;
+                int paused_played;
+
+                audsrv_stop_audio();
+                g_paused = 1;
+                user_pause_active = 1;
+                paused_queued = audsrv_queued();
+                if (paused_queued < 0) {
+                    set_audsrv_error("cannot query audio queue");
+                    g_failed = 1;
+                    break;
+                }
+                paused_consumed = (int)written - paused_queued +
+                                  (int)g_start_bias;
+                if (paused_consumed < 0) {
+                    paused_consumed = 0;
+                }
+                paused_played = paused_consumed - (int)g_start_bias;
+                if (paused_played != last_published || last_running != 0) {
+                    float seconds = (float)paused_played / bytes_per_second -
+                                    AUDIO_LATENCY_SEC;
+
+                    publish_clock(seconds, 0);
+                    last_published = paused_played;
+                    last_running = 0;
+                }
+            }
+            DelayThread(AUDIO_IDLE_SLEEP_US);
+            continue;
+        }
+        if (user_pause_active) {
+            user_pause_active = 0;
+            if (audsrv_play_audio(g_resume_silence, 4) < 0) {
+                set_audsrv_error("audio play failed");
+                g_failed = 1;
+                break;
+            }
+            written += 4;
+            g_paused = 0;
+        }
 
         head = g_ring_head;
         tail = g_ring_tail;
@@ -341,21 +389,17 @@ static void feeder_thread(void *arg)
                 chunk = (uint32_t)AUDIO_RING_BYTES - pos;
             }
             space = audsrv_available();
-            if (space > 0) {
-                if ((uint32_t)space < chunk) {
-                    chunk = (uint32_t)space;
+            /* Keep 4 KiB headroom in audsrv's ring: its queued/available
+             * counters cannot distinguish a full ring from an empty one when
+             * writepos == readpos, and this headroom also guarantees space for
+             * the resume-silence frame used to unmute after a pause. */
+            if (space > (int)AUDIO_RING_GUARD_BYTES) {
+                uint32_t usable = (uint32_t)space - AUDIO_RING_GUARD_BYTES;
+
+                if (chunk > usable) {
+                    chunk = usable;
                 }
-                /* audsrv's queued/available counters cannot tell a full ring
-                 * from an empty one when writepos == readpos; keep a few bytes
-                 * of headroom so the feeder never fills the ring exactly (that
-                 * makes the reported queue jump by a whole ring). */
-                if (chunk == (uint32_t)space) {
-                    if (chunk > AUDIO_RING_GUARD_BYTES) {
-                        chunk -= AUDIO_RING_GUARD_BYTES;
-                    } else {
-                        chunk = 0;
-                    }
-                }
+                chunk &= ~3u;
                 if (chunk > 0) {
                     if (audsrv_play_audio(g_ring + pos, (int)chunk) < 0) {
                         set_audsrv_error("audio play failed");
@@ -426,6 +470,32 @@ static void feeder_thread(void *arg)
 
             if (g_stop) {
                 break;
+            }
+            if (g_user_paused) {
+                if (!drain_user_paused) {
+                    elapsed = ee_time_us() - drain_start_us;
+                    seconds = drain_from + (float)elapsed / 1000000.0f;
+                    if (seconds > duration) {
+                        seconds = duration;
+                    }
+                    audsrv_stop_audio();
+                    drain_pause_start_us = ee_time_us();
+                    drain_user_paused = 1;
+                    publish_clock(seconds, 0);
+                }
+                DelayThread(AUDIO_IDLE_SLEEP_US);
+                continue;
+            }
+            if (drain_user_paused) {
+                uint32_t pause_us = ee_time_us() - drain_pause_start_us;
+
+                drain_start_us += pause_us;
+                drain_user_paused = 0;
+                if (audsrv_play_audio(g_resume_silence, 4) < 0) {
+                    set_audsrv_error("audio play failed");
+                    g_failed = 1;
+                    break;
+                }
             }
             elapsed = ee_time_us() - drain_start_us;
             seconds = drain_from + (float)elapsed / 1000000.0f;
@@ -539,6 +609,7 @@ int audio_start(const char *wav_path)
     g_failed = 0;
     g_finished = 0;
     g_paused = 0;
+    g_user_paused = 0;
     g_ring_head = 0;
     g_ring_tail = 0;
     g_data_bytes = 0;
@@ -585,8 +656,21 @@ void audio_stop(void)
     g_started = 0;
     g_finished = 0;
     g_paused = 0;
+    g_user_paused = 0;
     g_stop = 0;
     g_last_time = 0.0f;
+}
+
+void audio_pause(void)
+{
+    if (g_started) {
+        g_user_paused = 1;
+    }
+}
+
+void audio_resume(void)
+{
+    g_user_paused = 0;
 }
 
 int audio_is_active(void)

@@ -25,6 +25,8 @@ static Gameplay g_gameplay;
 static float g_lane_flash[SIM_LANES];
 static int g_playing_song = -1;
 static int g_autoplay;
+static int g_gameplay_paused;
+static int g_pause_selected;
 static AppState g_state;
 static AppMessage g_message;
 static int g_selected;
@@ -101,6 +103,8 @@ static void start_song(const SongEntry *song, Chart *chart)
     for (int lane = 0; lane < SIM_LANES; lane++) {
         g_lane_flash[lane] = -1000.0f;
     }
+    g_gameplay_paused = 0;
+    g_pause_selected = 0;
     g_playing_song = g_selected;
     g_state = APP_GAMEPLAY;
 }
@@ -131,6 +135,8 @@ void app_init(void)
     g_autoplay = 0;
     g_chart_count = 0;
     g_difficulty_selected = 0;
+    g_gameplay_paused = 0;
+    g_pause_selected = 0;
 
     if (!boot_usb_mounted() && !boot_mmce_mounted()) {
         g_state = APP_MESSAGE;
@@ -151,6 +157,80 @@ void app_set_autoplay(int enabled)
 int app_autoplay(void)
 {
     return g_autoplay;
+}
+
+int app_gameplay_paused(void)
+{
+    return g_gameplay_paused;
+}
+
+int app_pause_selected(void)
+{
+    return g_pause_selected;
+}
+
+static void pause_gameplay(void)
+{
+    audio_pause();
+    g_gameplay_paused = 1;
+    g_pause_selected = 0;
+}
+
+static void resume_gameplay(void)
+{
+    audio_resume();
+    g_gameplay_paused = 0;
+}
+
+static void exit_to_song_list(void)
+{
+    audio_stop();
+    g_gameplay_paused = 0;
+    g_pause_selected = 0;
+    g_state = APP_SONG_LIST;
+}
+
+static void restart_current_song(void)
+{
+    const SongEntry *song = storage_song(g_playing_song);
+    Chart *chart = app_chart();
+
+    g_gameplay_paused = 0;
+    g_pause_selected = 0;
+    audio_stop();
+    if (song && chart) {
+        start_song(song, chart);
+    } else {
+        g_state = APP_SONG_LIST;
+    }
+}
+
+static void update_pause_menu(uint32_t pressed)
+{
+    if (pressed & INPUT_BACK) {
+        resume_gameplay();
+        return;
+    }
+    if (pressed & INPUT_CONFIRM) {
+        if (g_pause_selected == 0) {
+            resume_gameplay();
+        } else if (g_pause_selected == 1) {
+            restart_current_song();
+        } else {
+            exit_to_song_list();
+        }
+        return;
+    }
+    if (pressed & INPUT_UP) {
+        if (g_pause_selected > 0) {
+            g_pause_selected--;
+        }
+    }
+    if (pressed & INPUT_DOWN) {
+        if (g_pause_selected < 2) {
+            g_pause_selected++;
+        }
+    }
 }
 
 static void update_gameplay(uint32_t pressed)
@@ -195,9 +275,10 @@ static void update_gameplay(uint32_t pressed)
             g_lane_flash[events[i].lane] = events[i].judgement_time;
         }
     }
-    if (pressed & (INPUT_START | INPUT_SELECT)) {
-        audio_stop();
-        g_state = APP_SONG_LIST;
+    if (pressed & INPUT_SELECT) {
+        exit_to_song_list();
+    } else if (pressed & INPUT_START) {
+        pause_gameplay();
     } else if (gameplay_check_finished(&g_gameplay, chart, now,
                                        audio_is_finished())) {
         audio_stop();
@@ -252,7 +333,11 @@ void app_update(uint32_t pressed, uint32_t held)
         }
         break;
     case APP_GAMEPLAY:
-        update_gameplay(pressed);
+        if (g_gameplay_paused) {
+            update_pause_menu(pressed);
+        } else {
+            update_gameplay(pressed);
+        }
         break;
     case APP_RESULTS:
         if (pressed & (INPUT_CONFIRM | INPUT_BACK)) {

@@ -25,7 +25,9 @@ PINE_TIMEOUT = 20.0
 DONE_TIMEOUT = 120.0
 POLL_INTERVAL = 0.1
 STOP_TIMEOUT = 5.0
-DEFAULT_SCENARIOS = ("boot", "menu", "empty", "audio", "play", "difficulty", "direct")
+DEFAULT_SCENARIOS = (
+    "boot", "menu", "empty", "audio", "play", "difficulty", "direct", "pause",
+)
 ALPHA_DURATION = 10.0
 BETA_DURATION = 4.0
 FIXTURE_MEASURE = "1000\n0100\n0010\n0001"
@@ -182,6 +184,10 @@ DIRECT_SONG_TEMPLATE = """#TITLE:Alpha;
 #STOPS:;
 #MUSIC:{music};
 {charts}"""
+
+
+def prepare_pause(scenario_dir):
+    return prepare_songs(scenario_dir, "pause")
 
 
 def prepare_direct_song(scenario_dir, extension):
@@ -638,6 +644,58 @@ def check_direct(events, _lines):
     return failures
 
 
+def check_pause(events, _lines):
+    failures = []
+    first = events[0] if events else {}
+    if first.get("screen") != "songlist" or first.get("songs") != "2":
+        failures.append(
+            "event 0: expected songlist songs=2, got "
+            f"{first.get('screen')!r} songs={first.get('songs')!r}"
+        )
+    gameplay = next(
+        (event for event in events if event.get("screen") == "gameplay"), None
+    )
+    if gameplay is None or gameplay.get("song") != "Alpha":
+        failures.append("expected gameplay for Alpha")
+    pauses = {}
+    for event in events:
+        if event.get("pause") in ("open", "held", "resumed", "advanced", "restarted"):
+            pauses[event["pause"]] = event
+    expected_keys = ("open", "held", "resumed", "advanced", "restarted")
+    for key in expected_keys:
+        if key not in pauses:
+            failures.append(f"missing pause={key} event")
+    if all(key in pauses for key in expected_keys):
+        try:
+            times = {key: float(pauses[key].get("time", "")) for key in expected_keys}
+        except ValueError:
+            failures.append("pause event has invalid time")
+            times = {}
+        if times:
+            if times["open"] < 0.1:
+                failures.append(f"pause open time too small: {times['open']:.3f}")
+            if abs(times["held"] - times["open"]) > 0.2:
+                failures.append(
+                    "paused clock moved too far: "
+                    f"open={times['open']:.3f} held={times['held']:.3f}"
+                )
+            if times["resumed"] < times["held"] - 0.05:
+                failures.append("resume clock went backwards")
+            if times["advanced"] < times["resumed"] + 0.2:
+                failures.append(
+                    "resumed clock did not advance: "
+                    f"resumed={times['resumed']:.3f} advanced={times['advanced']:.3f}"
+                )
+            if times["restarted"] > 0.5 or times["restarted"] > times["advanced"] - 0.2:
+                failures.append(
+                    "restart did not reset time: "
+                    f"advanced={times['advanced']:.3f} restarted={times['restarted']:.3f}"
+                )
+    if not events or events[-1].get("screen") != "songlist":
+        failures.append("expected final screen=songlist after exit")
+    return failures
+
+
 SCENARIOS = {
     "boot": {"prepare": prepare_boot, "check": check_boot},
     "menu": {"prepare": prepare_menu, "check": check_menu},
@@ -648,6 +706,7 @@ SCENARIOS = {
     "direct": {"prepare": prepare_direct, "check": check_direct},
     "direct_mp3": {"prepare": prepare_direct_mp3, "check": check_direct},
     "direct_ogg": {"prepare": prepare_direct_ogg, "check": check_direct},
+    "pause": {"prepare": prepare_pause, "check": check_pause},
 }
 
 

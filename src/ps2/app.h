@@ -34,6 +34,11 @@ void app_update(uint32_t pressed, uint32_t held);
 void app_set_autoplay(int enabled);
 int app_autoplay(void);
 
+/* Pause menu state during APP_GAMEPLAY (options: 0 resume, 1 restart,
+ * 2 exit to song list). */
+int app_gameplay_paused(void);
+int app_pause_selected(void);
+
 AppState app_state(void);
 int app_selected(void);
 
