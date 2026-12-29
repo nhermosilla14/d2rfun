@@ -1,5 +1,7 @@
 #include <stdint.h>
 
+#include <kernel.h>
+
 #include "ps2/app.h"
 #include "ps2/audio.h"
 #include "ps2/boot.h"
@@ -29,8 +31,14 @@ static void render_app(void)
     }
 }
 
+/* Render loop priority: below the audio worker threads (8 feeder, 12 reader)
+ * so they preempt the frame loop while it busy-waits on GS/DMA registers, but
+ * above other background work. */
+#define MAIN_THREAD_PRIORITY 16
+
 int main(void)
 {
+    ChangeThreadPriority(GetThreadId(), MAIN_THREAD_PRIORITY);
     ps2_boot();
     audio_init();
     render_init();

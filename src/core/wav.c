@@ -31,7 +31,8 @@ static int fmt_supported(const uint8_t *fmt, uint32_t size)
     channels = read_u16_le(fmt + 2);
     sample_rate = read_u32_le(fmt + 4);
     bits = read_u16_le(fmt + 14);
-    return format_tag == 1 && channels == 2 && sample_rate == 44100 && bits == 16;
+    return format_tag == 1 && channels == 2 &&
+           (sample_rate == 44100 || sample_rate == 48000) && bits == 16;
 }
 
 /* Checks that a chunk payload of size bytes and its optional pad byte lie
@@ -107,6 +108,7 @@ WavError wav_parse(const uint8_t *buf, size_t len, WavInfo *out)
             if (!fmt_supported(buf + payload, chunk_size)) {
                 return WAV_ERR_UNSUPPORTED;
             }
+            info.sample_rate = read_u32_le(buf + payload + 4);
             have_fmt = 1;
             if (have_data) {
                 *out = info;

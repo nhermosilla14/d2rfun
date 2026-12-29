@@ -16,7 +16,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 CONVERTER = REPO_ROOT / "tools" / "convert_song.py"
 
 
-def write_wav(path, *, rate=44100, channels=2, frames=4410, freq=440.0):
+def write_wav(path, *, rate=48000, channels=2, frames=4800, freq=440.0):
     samples = array("h")
     for index in range(frames):
         value = int(0.25 * 32767 * math.sin(2 * math.pi * freq * index / rate))
@@ -123,7 +123,7 @@ class ConvertSongTest(unittest.TestCase):
             self.assertEqual(wav.getcomptype(), "NONE")
             self.assertEqual(wav.getnchannels(), 2)
             self.assertEqual(wav.getsampwidth(), 2)
-            self.assertEqual(wav.getframerate(), 44100)
+            self.assertEqual(wav.getframerate(), 48000)
             self.assertGreater(wav.getnframes(), 0)
 
         output_sm = (output / "MySong.sm").read_bytes()
@@ -344,7 +344,7 @@ class ConvertSongTest(unittest.TestCase):
             self.assertEqual(wav.getcomptype(), "NONE")
             self.assertEqual(wav.getnchannels(), 2)
             self.assertEqual(wav.getsampwidth(), 2)
-            self.assertEqual(wav.getframerate(), 44100)
+            self.assertEqual(wav.getframerate(), 48000)
             self.assertGreater(wav.getnframes(), 0)
         expected_sm = sm_bytes.replace(
             b"#MUSIC:audio.wav;", b"#MUSIC:MySong.wav;"
@@ -399,7 +399,7 @@ class ConvertSongTest(unittest.TestCase):
                     self.assertEqual(wav.getcomptype(), "NONE")
                     self.assertEqual(wav.getnchannels(), 2)
                     self.assertEqual(wav.getsampwidth(), 2)
-                    self.assertEqual(wav.getframerate(), 44100)
+                    self.assertEqual(wav.getframerate(), 48000)
                     self.assertGreater(wav.getnframes(), 0)
                 self.assertIn(
                     b"#MUSIC:MySong.wav;", (output / "MySong.sm").read_bytes()

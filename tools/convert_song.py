@@ -85,7 +85,7 @@ def _riff_pcm_tag(path):
 
 
 def _wav_is_ps2_ready(path):
-    """True for non-empty PCM (tag 1), 16-bit, 44100 Hz, stereo WAV files."""
+    """True for non-empty PCM (tag 1), 16-bit, 48000 Hz, stereo WAV files."""
     if _riff_pcm_tag(path) != 1:
         return False
     try:
@@ -94,7 +94,7 @@ def _wav_is_ps2_ready(path):
                 wav.getcomptype() == "NONE"
                 and wav.getnchannels() == 2
                 and wav.getsampwidth() == 2
-                and wav.getframerate() == 44100
+                and wav.getframerate() == 48000
                 and wav.getnframes() > 0
             )
     except (wave.Error, OSError, EOFError, ValueError):
@@ -115,7 +115,7 @@ def _convert_with_ffmpeg(source, dest):
         "-ac",
         "2",
         "-ar",
-        "44100",
+        "48000",
         "-c:a",
         "pcm_s16le",
         "-f",
@@ -138,7 +138,7 @@ def _convert_with_ffmpeg(source, dest):
 
     if not _wav_is_ps2_ready(dest):
         raise ConvertError(
-            f"converted audio is not 16-bit 44100 Hz stereo PCM: {source.name}"
+            f"converted audio is not 16-bit 48000 Hz stereo PCM: {source.name}"
         )
 
 

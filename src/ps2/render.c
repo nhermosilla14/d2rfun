@@ -347,6 +347,10 @@ void render_begin(void)
 void render_end(void)
 {
     gsKit_queue_exec(g_gs);
+    /* Let the GS finish drawing this frame before the flip can show it, so a
+     * delayed frame never puts a half-drawn buffer (old screen residue) on
+     * screen. */
+    gsKit_finish();
     gsKit_sync_flip(g_gs);
 }
 

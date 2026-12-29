@@ -276,7 +276,10 @@ static void step_audio(void)
     case PHASE_AUDIO_WAIT_CLOCK: {
         float now = audio_song_time();
 
-        if (now >= TEST_AUDIO_CLOCK_TARGET) {
+        if (app_state() == APP_MESSAGE) {
+            add_event("screen=message reason=%s\n", app_message_reason());
+            finish_test();
+        } else if (now >= TEST_AUDIO_CLOCK_TARGET) {
             add_event("audio=clock time=%.3f\n", (double)now);
             queue_press(INPUT_START | INPUT_SELECT);
             g_phase = PHASE_AUDIO_BACK_WAIT;

@@ -14,13 +14,14 @@ typedef enum {
 typedef struct {
     uint32_t data_offset;
     uint32_t data_bytes;
+    uint32_t sample_rate;
 } WavInfo;
 
 /* Validates a RIFF/WAVE header from a buffer that may hold only a prefix of
  * the file.
  *
- * The file must hold PCM (format tag 1), 2 channels, 44100 Hz, 16-bit samples
- * with a non-empty data chunk. Unknown chunks are skipped and odd-sized chunk
+ * The file must hold PCM (format tag 1), 2 channels, 44100 or 48000 Hz, 16-bit
+ * samples with a non-empty data chunk. Unknown chunks are skipped and odd-sized chunk
  * payloads are followed by one padding byte. The RIFF/WAVE header, the fmt
  * chunk payload and both chunk headers must lie inside buf[0..len); the data
  * payload may extend past len and is described by data_bytes.
@@ -36,7 +37,7 @@ typedef struct {
  *   count, sample rate or sample size is not supported.
  *
  * The first error encountered wins. On WAV_OK *out receives the PCM payload
- * offset and byte length; on error *out is left untouched. */
+ * offset, byte length and sample rate; on error *out is left untouched. */
 WavError wav_parse(const uint8_t *buf, size_t len, WavInfo *out);
 
 #endif

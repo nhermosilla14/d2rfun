@@ -108,16 +108,16 @@ def flatten_events(events):
 
 
 def write_sine_wav(path, frequency=440.0, duration=0.75):
-    """Write a 16-bit, 44100 Hz, stereo PCM WAV accepted by the converter."""
-    frames = int(44100 * duration)
+    """Write a 16-bit, 48000 Hz, stereo PCM WAV accepted by the converter."""
+    frames = int(48000 * duration)
     samples = bytearray()
     for index in range(frames):
-        value = int(12000 * math.sin(2 * math.pi * frequency * index / 44100))
+        value = int(12000 * math.sin(2 * math.pi * frequency * index / 48000))
         samples.extend(struct.pack("<hh", value, value))
     with wave.open(str(path), "wb") as wav:
         wav.setnchannels(2)
         wav.setsampwidth(2)
-        wav.setframerate(44100)
+        wav.setframerate(48000)
         wav.writeframes(bytes(samples))
 
 

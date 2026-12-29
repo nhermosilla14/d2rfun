@@ -35,11 +35,11 @@ make clean    # removes build output
 With a prepared USB drive holding at least one converted song, the game shows the song list with each song's `#TITLE` (folder name when empty) and `#ARTIST`:
 
 - D-pad Up/Down moves the selection.
-- Cross (or Start) loads the selected song's `.sm` chart, streams its WAV (`#MUSIC`) from the song folder and opens the gameplay screen. Four arrow lanes scroll notes toward the receptors at the top of the screen, synced to the audio playback position.
+- Cross (or Start) loads the selected song's `.sm` chart, streams its WAV (`#MUSIC`) from the song folder and opens the gameplay screen. Four arrow lanes with direction-shaped arrows (left, down, up, right) scroll notes toward the receptors at the top of the screen, synced to the audio playback position. The song audio (streamed from a 1 MiB read-ahead buffer in `src/ps2/audio.c`) starts a moment after the confirm press.
 - Hit each arrow when it reaches its receptor using the d-pad or the face buttons in the same positions: Square = left, Cross = down, Triangle = up, Circle = right. The timing windows are Marvelous (22.5 ms), Perfect (45 ms), Great (90 ms), Good (135 ms), Boo (180 ms) and Miss (past the window). Non-Miss hits build combo and score; Miss breaks the combo. The HUD shows the song title, score, current combo and a judgement flash, and receptors brighten while their lane is held or recently hit.
 - Start or Select quits the current song and returns to the song list without showing results.
 - When the song ends (all notes judged and the audio finished), the results screen shows the score, max combo and the count of each judgement. Cross or Circle returns to the song list; starting another song resets all gameplay state.
-- If the `.sm` chart cannot be loaded, a "Song error" message ("Cannot load song chart") shows. If the WAV cannot be opened or is not PCM, 2-channel, 44100 Hz, 16-bit audio, an "Audio error" message shows the reason. Cross or Circle returns to the song list from either message.
+- If the `.sm` chart cannot be loaded, a "Song error" message ("Cannot load song chart") shows. If the WAV cannot be opened or is not PCM, 2-channel, 44100 or 48000 Hz, 16-bit audio, an "Audio error" message shows the reason. Cross or Circle returns to the song list from either message.
 
 Without a USB drive the game shows a "No USB drive" message; with a mounted drive that has no songs it shows "No songs found". Both screens stay responsive.
 
@@ -75,7 +75,7 @@ python3 tools/convert_song.py <song_dir> --out <usb_root> [--pack <pack>] [--nam
 - Output goes to `<usb_root>/D2R/SONGS/<pack>/<song>/`.
 - `<pack>` defaults to `Custom` and `<song>` defaults to the source folder name. Both are reduced to ASCII letters, digits, `_` and `-` (runs of other characters become `_`, leading/trailing `_` are trimmed, length is capped at 64 characters).
 - The output folder contains `<stem>.sm` and `<stem>.wav`, where `<stem>` is the source `.sm` name without its extension. The `.sm` is copied unchanged except `#MUSIC`, which is rewritten to `<stem>.wav`.
-- A WAV source that is already 16-bit, 44100 Hz stereo PCM is copied unchanged. OGG, MP3 and non-conforming WAV sources require `ffmpeg` on `PATH`; the converter produces a 16-bit, 44100 Hz stereo PCM WAV.
+- A WAV source that is already 16-bit, 48000 Hz stereo PCM is copied unchanged. OGG, MP3 and non-conforming WAV sources require `ffmpeg` on `PATH`; the converter produces a 16-bit, 48000 Hz stereo PCM WAV (the SPU2's native rate).
 - Re-running the converter replaces the existing song folder. Source files are never modified.
 
 Example:
@@ -96,8 +96,8 @@ make test
 
 - `tests/host/test_simfile.c` covers the simfile parser and beat-to-time mapping: metadata, `#MUSIC` basename, offset sign, BPM segments, stops, row counts, chords, skipped symbols, comments and CRLF, error codes and fixed limits.
 - `tests/host/test_gameplay.c` covers gameplay rules: judgement windows, names and scores, press handling (earliest-note priority, lane isolation, chords, ignored presses), miss marking with `max_out` draining, combo and max combo, the finish predicate, autoplay over a parsed fixture chart and a constructed chart, and reset on `gameplay_init`.
-- `tests/host/test_wav.c` covers the WAV header validator: canonical headers, unknown chunks and odd-size padding, `fmt ` after `data`, prefix buffers where the data payload extends past the buffer, unsupported formats and format/truncation errors.
-- `tests/test_convert_song.py` covers the song converter: WAV-only songs, sanitization, overwrite and atomic failure, error cases, and `ffmpeg` conversion. OGG/MP3 and non-conforming WAV tests use `ffmpeg` when it is installed and are skipped otherwise.
+- `tests/host/test_wav.c` covers the WAV header validator: canonical headers with 44100 and 48000 Hz sample rates, unknown chunks and odd-size padding, `fmt ` after `data`, prefix buffers where the data payload extends past the buffer, unsupported formats and format/truncation errors.
+- `tests/test_convert_song.py` covers the song converter: WAV-only songs (48 kHz output), sanitization, overwrite and atomic failure, error cases, and `ffmpeg` conversion. OGG/MP3 and non-conforming WAV tests use `ffmpeg` when it is installed and are skipped otherwise.
 
 ### PCSX2 end-to-end test
 

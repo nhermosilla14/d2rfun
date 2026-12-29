@@ -5,20 +5,33 @@
  * Returns 0 on success, -1 on failure (see audio_error_string()). */
 int audio_init(void);
 
-/* Stops any active song, validates and opens the WAV at wav_path, configures
- * the 44100 Hz 16-bit stereo stream and starts streaming it from a thread.
- * Returns 0 on success, -1 on failure (see audio_error_string()). */
+/* Starts a playback session for the WAV at wav_path and returns immediately:
+ * opening the file, validating the header, configuring audsrv and streaming
+ * happen in worker threads. The WAV must be PCM, 2 channels, 16-bit, 44100 or
+ * 48000 Hz; audsrv is configured with the WAV's rate. Playback problems after
+ * this call are reported asynchronously through audio_has_error(). Returns 0
+ * when the session started, -1 on immediate failure (bad arguments or thread
+ * creation failure; see audio_error_string()). */
 int audio_start(const char *wav_path);
 
-/* Stops the active song, joins its thread and releases the file. Safe to call
- * when no song is playing. */
+/* Stops the active session: mutes audsrv, joins the worker threads with
+ * bounded waits, closes the file and clears the session state. Safe to call
+ * when no song is playing. The last error message is kept for display. */
 void audio_stop(void);
 
+/* True from a successful audio_start() until audio_stop(). */
 int audio_is_active(void);
+
+/* True once every sample of the payload has been played. */
 int audio_is_finished(void);
 
-/* Audio-derived song position in seconds; 0 when no song is active. May be
- * slightly negative right after start. */
+/* True when the current (or last) session failed to open/validate/stream. */
+int audio_has_error(void);
+
+/* Audio-derived song position in seconds. While audio is flowing the feeder's
+ * published playback position is advanced with the EE timer; while starved,
+ * paused or finished the published position is returned unchanged. Returns 0
+ * when no session is active. May be slightly negative right after start. */
 float audio_song_time(void);
 
 /* Length of the active song's PCM payload in seconds; 0 when inactive. */

@@ -123,9 +123,16 @@ static void update_gameplay(uint32_t pressed)
         INPUT_LEFT, INPUT_DOWN, INPUT_UP, INPUT_RIGHT
     };
     JudgementEvent events[8];
-    float now = audio_song_time();
+    float now;
     int lane;
 
+    if (audio_has_error()) {
+        audio_stop();
+        g_state = APP_MESSAGE;
+        g_message = APP_MESSAGE_AUDIO_ERROR;
+        return;
+    }
+    now = audio_song_time();
     if (g_autoplay) {
         gameplay_autoplay(&g_gameplay, &g_chart, now);
     }

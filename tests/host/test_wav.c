@@ -137,7 +137,7 @@ static void make_unsupported(WavBuilder *b, uint16_t tag, uint16_t channels,
 static void test_canonical_header(void)
 {
     WavBuilder b;
-    WavInfo info = {0, 0};
+    WavInfo info = {0, 0, 0};
     size_t data_start;
 
     make_canonical(&b, 176400);
@@ -158,7 +158,7 @@ static void test_canonical_header(void)
 static void test_data_payload_may_extend_past_buffer(void)
 {
     WavBuilder b;
-    WavInfo info = {0, 0};
+    WavInfo info = {0, 0, 0};
     uint8_t payload[64];
 
     memset(payload, 0x5A, sizeof(payload));
@@ -172,7 +172,7 @@ static void test_data_payload_may_extend_past_buffer(void)
 static void test_extra_chunks_before_and_after_fmt(void)
 {
     WavBuilder b;
-    WavInfo info = {0, 0};
+    WavInfo info = {0, 0, 0};
     uint8_t list_payload[12];
 
     memset(list_payload, 'L', sizeof(list_payload));
@@ -192,7 +192,7 @@ static void test_extra_chunks_before_and_after_fmt(void)
 static void test_odd_chunk_padding(void)
 {
     WavBuilder b;
-    WavInfo info = {0, 0};
+    WavInfo info = {0, 0, 0};
 
     wb_init(&b);
     wb_riff(&b);
@@ -208,7 +208,7 @@ static void test_odd_chunk_padding(void)
 static void test_fmt_after_data(void)
 {
     WavBuilder b;
-    WavInfo info = {0, 0};
+    WavInfo info = {0, 0, 0};
     uint8_t data[4] = {1, 2, 3, 4};
 
     wb_init(&b);
@@ -223,7 +223,7 @@ static void test_fmt_after_data(void)
 static void test_odd_data_chunk_before_fmt(void)
 {
     WavBuilder b;
-    WavInfo info = {0, 0};
+    WavInfo info = {0, 0, 0};
     uint8_t data[5] = {1, 2, 3, 4, 5};
 
     wb_init(&b);
@@ -238,7 +238,7 @@ static void test_odd_data_chunk_before_fmt(void)
 static void test_fmt_extra_bytes(void)
 {
     WavBuilder b;
-    WavInfo info = {0, 0};
+    WavInfo info = {0, 0, 0};
     uint8_t extra[2] = {0, 0};
 
     wb_init(&b);
@@ -255,7 +255,7 @@ static void test_fmt_extra_bytes(void)
 static void test_not_riff_or_not_wave(void)
 {
     WavBuilder b;
-    WavInfo info = {0, 0};
+    WavInfo info = {0, 0, 0};
 
     make_canonical(&b, 400);
     b.bytes[3] = 'X';
@@ -294,7 +294,7 @@ static void test_short_and_truncated_headers(void)
 static void test_missing_chunks(void)
 {
     WavBuilder b;
-    WavInfo info = {0, 0};
+    WavInfo info = {0, 0, 0};
     uint8_t data[8] = {0};
 
     make_canonical(&b, 400);
@@ -309,7 +309,7 @@ static void test_missing_chunks(void)
 static void test_zero_length_data(void)
 {
     WavBuilder b;
-    WavInfo info = {0, 0};
+    WavInfo info = {0, 0, 0};
 
     make_canonical(&b, 0);
     CHECK(wav_parse(b.bytes, b.len, &info) == WAV_ERR_FORMAT);
@@ -318,7 +318,7 @@ static void test_zero_length_data(void)
 static void test_truncated_chunk_header(void)
 {
     WavBuilder b;
-    WavInfo info = {0, 0};
+    WavInfo info = {0, 0, 0};
 
     make_canonical(&b, 400);
     CHECK(wav_parse(b.bytes, 40, &info) == WAV_ERR_TRUNCATED);
@@ -328,7 +328,7 @@ static void test_truncated_chunk_header(void)
 static void test_truncated_fmt_payload(void)
 {
     WavBuilder b;
-    WavInfo info = {0, 0};
+    WavInfo info = {0, 0, 0};
 
     wb_init(&b);
     wb_riff(&b);
@@ -347,7 +347,7 @@ static void test_truncated_fmt_payload(void)
 static void test_truncated_unknown_and_data_chunks(void)
 {
     WavBuilder b;
-    WavInfo info = {0, 0};
+    WavInfo info = {0, 0, 0};
     uint8_t junk[4] = {0};
 
     wb_init(&b);
@@ -365,7 +365,7 @@ static void test_truncated_unknown_and_data_chunks(void)
 static void test_malformed_fmt_chunk(void)
 {
     WavBuilder b;
-    WavInfo info = {0, 0};
+    WavInfo info = {0, 0, 0};
     uint8_t short_fmt[15] = {0};
 
     wb_init(&b);
@@ -378,7 +378,7 @@ static void test_malformed_fmt_chunk(void)
 static void test_unsupported_format_tag(void)
 {
     WavBuilder b;
-    WavInfo info = {0, 0};
+    WavInfo info = {0, 0, 0};
 
     make_unsupported(&b, 3, 2, 44100, 16);
     CHECK(wav_parse(b.bytes, b.len, &info) == WAV_ERR_UNSUPPORTED);
@@ -389,7 +389,7 @@ static void test_unsupported_format_tag(void)
 static void test_unsupported_channels(void)
 {
     WavBuilder b;
-    WavInfo info = {0, 0};
+    WavInfo info = {0, 0, 0};
 
     make_unsupported(&b, 1, 1, 44100, 16);
     CHECK(wav_parse(b.bytes, b.len, &info) == WAV_ERR_UNSUPPORTED);
@@ -397,21 +397,43 @@ static void test_unsupported_channels(void)
     CHECK(wav_parse(b.bytes, b.len, &info) == WAV_ERR_UNSUPPORTED);
 }
 
+static void test_supported_sample_rates(void)
+{
+    WavBuilder b;
+    WavInfo info = {0, 0, 0};
+
+    make_canonical(&b, 400);
+    CHECK(wav_parse(b.bytes, b.len, &info) == WAV_OK);
+    CHECK(info.sample_rate == 44100);
+    CHECK(info.data_bytes == 400);
+
+    wb_init(&b);
+    wb_riff(&b);
+    wb_fmt(&b, 1, 2, 48000, 16);
+    wb_data_header(&b, 400);
+    CHECK(wav_parse(b.bytes, b.len, &info) == WAV_OK);
+    CHECK(info.sample_rate == 48000);
+    CHECK(info.data_offset == 44);
+    CHECK(info.data_bytes == 400);
+}
+
 static void test_unsupported_sample_rate(void)
 {
     WavBuilder b;
-    WavInfo info = {0, 0};
+    WavInfo info = {0, 0, 0};
 
     make_unsupported(&b, 1, 2, 22050, 16);
     CHECK(wav_parse(b.bytes, b.len, &info) == WAV_ERR_UNSUPPORTED);
-    make_unsupported(&b, 1, 2, 48000, 16);
+    make_unsupported(&b, 1, 2, 8000, 16);
+    CHECK(wav_parse(b.bytes, b.len, &info) == WAV_ERR_UNSUPPORTED);
+    make_unsupported(&b, 1, 2, 96000, 16);
     CHECK(wav_parse(b.bytes, b.len, &info) == WAV_ERR_UNSUPPORTED);
 }
 
 static void test_unsupported_bits(void)
 {
     WavBuilder b;
-    WavInfo info = {0, 0};
+    WavInfo info = {0, 0, 0};
 
     make_unsupported(&b, 1, 2, 44100, 8);
     CHECK(wav_parse(b.bytes, b.len, &info) == WAV_ERR_UNSUPPORTED);
@@ -422,7 +444,7 @@ static void test_unsupported_bits(void)
 static void test_null_arguments(void)
 {
     WavBuilder b;
-    WavInfo info = {0, 0};
+    WavInfo info = {0, 0, 0};
 
     make_canonical(&b, 400);
     CHECK(wav_parse(NULL, b.len, &info) == WAV_ERR_FORMAT);
@@ -452,6 +474,7 @@ int main(void)
     run_test("malformed_fmt_chunk", test_malformed_fmt_chunk);
     run_test("unsupported_format_tag", test_unsupported_format_tag);
     run_test("unsupported_channels", test_unsupported_channels);
+    run_test("supported_sample_rates", test_supported_sample_rates);
     run_test("unsupported_sample_rate", test_unsupported_sample_rate);
     run_test("unsupported_bits", test_unsupported_bits);
     run_test("null_arguments", test_null_arguments);
