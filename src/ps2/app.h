@@ -3,11 +3,13 @@
 
 #include <stdint.h>
 
+#include "core/gameplay.h"
 #include "ps2/storage.h"
 
 typedef enum {
     APP_SONG_LIST = 0,
     APP_GAMEPLAY,
+    APP_RESULTS,
     APP_MESSAGE
 } AppState;
 
@@ -15,7 +17,8 @@ typedef enum {
     APP_MESSAGE_NONE = 0,
     APP_MESSAGE_NO_USB,
     APP_MESSAGE_NO_SONGS,
-    APP_MESSAGE_AUDIO_ERROR
+    APP_MESSAGE_AUDIO_ERROR,
+    APP_MESSAGE_SONG_ERROR
 } AppMessage;
 
 /* Scans storage and selects the initial screen from the boot/USB state. */
@@ -25,10 +28,20 @@ void app_init(void);
  * carries currently held bits; menus act only on fresh presses. */
 void app_update(uint32_t pressed, uint32_t held);
 
+/* Enables or disables test-mode autoplay for gameplay. Off by default and
+ * kept across song starts until changed. */
+void app_set_autoplay(int enabled);
+int app_autoplay(void);
+
 AppState app_state(void);
 int app_selected(void);
 const SongEntry *app_current_song(void);
 const char *app_current_title(void);
+
+/* Song data of the gameplay or results session. */
+const Gameplay *app_gameplay(void);
+const Chart *app_chart(void);
+const float *app_lane_flash(void);
 
 AppMessage app_message(void);
 const char *app_message_reason(void);

@@ -49,6 +49,9 @@ static uint32_t map_buttons(uint32_t pressed)
     if (pressed & PAD_START) {
         state |= INPUT_START;
     }
+    if (pressed & PAD_SELECT) {
+        state |= INPUT_SELECT;
+    }
     return state;
 }
 

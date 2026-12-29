@@ -4,6 +4,7 @@
 
 #include <gsKit.h>
 
+#include "core/input.h"
 #include "ps2/font8x8.h"
 #include "ps2/render.h"
 #include "ps2/storage.h"
@@ -13,6 +14,9 @@
 #define FONT_COLUMNS 16
 #define GLYPH_SIZE 8
 #define ARROW_SIZE 64
+
+#define RENDER_RGBA(r, g, b, a) \
+    ((u32)(r) | ((u32)(g) << 8) | ((u32)(b) << 16) | ((u32)(a) << 24))
 
 #define COLOR_BACKGROUND RENDER_RGB(16, 20, 40)
 #define COLOR_TITLE RENDER_RGB(255, 224, 102)
@@ -24,6 +28,14 @@
 #define COLOR_LANE_DOWN RENDER_RGB(70, 220, 255)
 #define COLOR_LANE_UP RENDER_RGB(90, 230, 110)
 #define COLOR_LANE_RIGHT RENDER_RGB(255, 160, 50)
+#define COLOR_LANE_STRIPE RENDER_RGBA(80, 100, 150, 40)
+#define COLOR_RECEPTOR_LIT RENDER_RGB(255, 255, 255)
+#define COLOR_JUDGE_MARVELOUS RENDER_RGB(255, 215, 0)
+#define COLOR_JUDGE_PERFECT RENDER_RGB(255, 240, 80)
+#define COLOR_JUDGE_GREAT RENDER_RGB(80, 230, 110)
+#define COLOR_JUDGE_GOOD RENDER_RGB(90, 160, 255)
+#define COLOR_JUDGE_BOO RENDER_RGB(255, 160, 50)
+#define COLOR_JUDGE_MISS RENDER_RGB(255, 70, 70)
 
 #define TITLE_SCALE 3
 #define TITLE_Y 24
@@ -46,6 +58,43 @@
 #define LANE_FIRST_X 158
 #define RECEPTOR_Y 56
 #define RECEPTOR_SIZE 72
+#define SCROLL_SPEED 300.0f
+#define NOTE_MIN_Y (-(float)RECEPTOR_SIZE)
+#define NOTE_MAX_Y ((float)RENDER_HEIGHT)
+#define RECEPTOR_FLASH_SEC 0.15f
+#define RECEPTOR_DIM_PERCENT 55
+
+#define HUD_TITLE_X 12
+#define HUD_TITLE_Y 10
+#define HUD_TITLE_SCALE 2
+#define HUD_TITLE_MAX_CHARS 24
+#define HUD_SCORE_Y 10
+#define HUD_SCORE_SCALE 2
+#define HUD_SCORE_MARGIN 12
+#define COMBO_Y 205
+#define COMBO_SCALE 3
+#define JUDGEMENT_Y 140
+#define JUDGEMENT_SCALE 3
+#define JUDGEMENT_FLASH_SEC 0.4f
+
+#define RESULTS_TITLE_Y 86
+#define RESULTS_SCORE_Y 126
+#define RESULTS_COMBO_Y 164
+#define RESULTS_LINES_Y 210
+#define RESULTS_LINE_SPACING 26
+
+static const u32 g_lane_colors[SIM_LANES] = {
+    COLOR_LANE_LEFT, COLOR_LANE_DOWN, COLOR_LANE_UP, COLOR_LANE_RIGHT
+};
+
+static const u32 g_lane_bits[SIM_LANES] = {
+    INPUT_LEFT, INPUT_DOWN, INPUT_UP, INPUT_RIGHT
+};
+
+static const u32 g_judgement_colors[JUDGE_COUNT] = {
+    COLOR_JUDGE_MARVELOUS, COLOR_JUDGE_PERFECT, COLOR_JUDGE_GREAT,
+    COLOR_JUDGE_GOOD, COLOR_JUDGE_BOO, COLOR_JUDGE_MISS
+};
 
 static GSGLOBAL *g_gs;
 static GSTEXTURE g_font_tex;
@@ -130,6 +179,22 @@ static void render_text_centered(int y, int scale, u32 color, const char *text)
 {
     int width = (int)strlen(text) * GLYPH_SIZE * scale;
     render_text((RENDER_WIDTH - width) / 2, y, scale, color, "%s", text);
+}
+
+static void render_text_right(int right_x, int y, int scale, u32 color,
+                              const char *text)
+{
+    int width = (int)strlen(text) * GLYPH_SIZE * scale;
+    render_text(right_x - width, y, scale, color, "%s", text);
+}
+
+static u32 scale_rgb(u32 color, int percent)
+{
+    u32 r = ((color & 0xFF) * (u32)percent) / 100;
+    u32 g = (((color >> 8) & 0xFF) * (u32)percent) / 100;
+    u32 b = (((color >> 16) & 0xFF) * (u32)percent) / 100;
+
+    return r | (g << 8) | (b << 16) | (color & 0xFF000000u);
 }
 
 static void format_truncated(char *dst, size_t size, const char *src, int max_chars)
@@ -343,26 +408,104 @@ void render_song_list(int count, int selected)
     render_text_centered(FOOTER_Y, 2, COLOR_DIM, "Up/Down: select   Cross: play");
 }
 
-void render_gameplay(const char *title)
+void render_gameplay(const char *title, const Chart *chart, const Gameplay *play,
+                     float now, uint32_t held, const float *lane_flash)
 {
-    static const u32 lane_colors[4] = {
-        COLOR_LANE_LEFT, COLOR_LANE_DOWN, COLOR_LANE_UP, COLOR_LANE_RIGHT
-    };
     char truncated[40];
+    char line[40];
     int lane;
+    int index;
 
-    format_truncated(truncated, sizeof(truncated), title, LIST_MAX_CHARS + 2);
-    render_text(24, 16, 2, COLOR_TEXT, "%s", truncated);
-
-    for (lane = 0; lane < 4; lane++) {
+    for (lane = 0; lane < SIM_LANES; lane++) {
         int x = LANE_FIRST_X + lane * (LANE_WIDTH + LANE_GAP);
+        gsKit_prim_sprite(g_gs, (float)x, 0.0f, (float)(x + LANE_WIDTH),
+                          (float)RENDER_HEIGHT, 0, to_rgbaq(COLOR_LANE_STRIPE));
+    }
+    for (lane = 0; lane < SIM_LANES; lane++) {
+        int x = LANE_FIRST_X + lane * (LANE_WIDTH + LANE_GAP);
+        int lit = (held & g_lane_bits[lane]) != 0;
+        u32 color;
+
+        if (lane_flash != NULL && now - lane_flash[lane] <= RECEPTOR_FLASH_SEC) {
+            lit = 1;
+        }
+        color = lit ? COLOR_RECEPTOR_LIT
+                    : scale_rgb(g_lane_colors[lane], RECEPTOR_DIM_PERCENT);
         gsKit_prim_sprite_texture(g_gs, &g_arrow_tex, (float)x, (float)RECEPTOR_Y,
                                   0.0f, 0.0f, (float)(x + RECEPTOR_SIZE),
                                   (float)(RECEPTOR_Y + RECEPTOR_SIZE),
                                   (float)ARROW_SIZE, (float)ARROW_SIZE, 1,
-                                  tint_rgbaq(lane_colors[lane]));
+                                  tint_rgbaq(color));
     }
-    render_text_centered(FOOTER_Y, 2, COLOR_DIM, "Circle: back");
+    if (chart != NULL) {
+        for (index = 0; index < chart->note_count; index++) {
+            const Note *note = &chart->notes[index];
+            float y;
+            int x;
+
+            if (note->state != NOTE_UNJUDGED || note->lane >= SIM_LANES) {
+                continue;
+            }
+            y = (float)RECEPTOR_Y + (note->time - now) * SCROLL_SPEED;
+            if (y <= NOTE_MIN_Y || y >= NOTE_MAX_Y) {
+                continue;
+            }
+            lane = note->lane;
+            x = LANE_FIRST_X + lane * (LANE_WIDTH + LANE_GAP);
+            gsKit_prim_sprite_texture(g_gs, &g_arrow_tex, (float)x, y, 0.0f,
+                                      0.0f, (float)(x + RECEPTOR_SIZE),
+                                      y + (float)RECEPTOR_SIZE,
+                                      (float)ARROW_SIZE, (float)ARROW_SIZE, 1,
+                                      tint_rgbaq(g_lane_colors[lane]));
+        }
+    }
+
+    format_truncated(truncated, sizeof(truncated), title ? title : "",
+                     HUD_TITLE_MAX_CHARS);
+    render_text(HUD_TITLE_X, HUD_TITLE_Y, HUD_TITLE_SCALE, COLOR_TEXT, "%s",
+                truncated);
+    snprintf(line, sizeof(line), "SCORE %d", play ? play->score : 0);
+    render_text_right(RENDER_WIDTH - HUD_SCORE_MARGIN, HUD_SCORE_Y,
+                      HUD_SCORE_SCALE, COLOR_TEXT, line);
+    if (play != NULL && play->combo > 0) {
+        snprintf(line, sizeof(line), "%d COMBO", play->combo);
+        render_text_centered(COMBO_Y, COMBO_SCALE, COLOR_TITLE, line);
+    }
+    if (play != NULL && play->last_judgement >= 0 &&
+        play->last_judgement < JUDGE_COUNT &&
+        now - play->last_judgement_time <= JUDGEMENT_FLASH_SEC) {
+        const char *name = judgement_name(play->last_judgement);
+        if (name != NULL) {
+            render_text_centered(JUDGEMENT_Y, JUDGEMENT_SCALE,
+                                 g_judgement_colors[play->last_judgement], name);
+        }
+    }
+    render_text_centered(FOOTER_Y, 2, COLOR_DIM, "Arrows: hit   Start: quit");
+}
+
+void render_results(const char *title, const Gameplay *play)
+{
+    char truncated[LIST_MAX_CHARS + 4];
+    char line[48];
+    int y = RESULTS_LINES_Y;
+    int index;
+
+    render_text_centered(TITLE_Y, TITLE_SCALE, COLOR_TITLE, "RESULTS");
+    format_truncated(truncated, sizeof(truncated), title ? title : "",
+                     LIST_MAX_CHARS);
+    render_text_centered(RESULTS_TITLE_Y, 2, COLOR_TEXT, truncated);
+    snprintf(line, sizeof(line), "Score: %d", play ? play->score : 0);
+    render_text_centered(RESULTS_SCORE_Y, 3, COLOR_TEXT, line);
+    snprintf(line, sizeof(line), "Max combo: %d", play ? play->max_combo : 0);
+    render_text_centered(RESULTS_COMBO_Y, 2, COLOR_TEXT, line);
+    for (index = 0; index < JUDGE_COUNT; index++) {
+        const char *name = judgement_name(index);
+        snprintf(line, sizeof(line), "%s: %d", name ? name : "",
+                 play ? play->counts[index] : 0);
+        render_text_centered(y, 2, g_judgement_colors[index], line);
+        y += RESULTS_LINE_SPACING;
+    }
+    render_text_centered(FOOTER_Y, 2, COLOR_DIM, "Cross: continue");
 }
 
 void render_message(const char *title, const char *detail)

@@ -25,8 +25,16 @@ PINE_TIMEOUT = 20.0
 DONE_TIMEOUT = 120.0
 POLL_INTERVAL = 0.1
 STOP_TIMEOUT = 5.0
-DEFAULT_SCENARIOS = ("boot", "menu", "empty", "audio")
-FIXTURE_DURATION = 3.0
+DEFAULT_SCENARIOS = ("boot", "menu", "empty", "audio", "play")
+ALPHA_DURATION = 10.0
+BETA_DURATION = 4.0
+FIXTURE_MEASURE = "1000\n0100\n0010\n0001"
+ALPHA_ROWS = ",\n".join([FIXTURE_MEASURE] * 4)
+BETA_ROWS = FIXTURE_MEASURE
+FIXTURE_SONGS = (
+    ("Alpha", 440.0, ALPHA_DURATION, ALPHA_ROWS),
+    ("Beta", 660.0, BETA_DURATION, BETA_ROWS),
+)
 
 REQUIRED_BOOT_MODULES = (
     "sbv",
@@ -55,15 +63,7 @@ SONG_TEMPLATE = """#TITLE:{name};
      :
      :
      :
-1000
-0100
-0010
-0001
-,
-0000
-0000
-0000
-0000
+{rows}
 ;
 """
 
@@ -129,15 +129,13 @@ def prepare_songs(scenario_dir, scenario_name):
             shutil.rmtree(path)
     src_root.mkdir(parents=True)
 
-    for name, frequency in (("Alpha", 440.0), ("Beta", 660.0)):
+    for name, frequency, duration, rows in FIXTURE_SONGS:
         song_dir = src_root / name
         song_dir.mkdir()
         (song_dir / f"{name}.sm").write_text(
-            SONG_TEMPLATE.format(name=name), encoding="utf-8"
+            SONG_TEMPLATE.format(name=name, rows=rows), encoding="utf-8"
         )
-        write_sine_wav(
-            song_dir / "audio.wav", frequency=frequency, duration=FIXTURE_DURATION
-        )
+        write_sine_wav(song_dir / "audio.wav", frequency=frequency, duration=duration)
         convert_song(song_dir, staging_root, pack="Test")
 
     files = {"D2R/TEST.TXT": f"{scenario_name}\n".encode("ascii")}
@@ -155,6 +153,10 @@ def prepare_menu(scenario_dir):
 
 def prepare_audio(scenario_dir):
     return prepare_songs(scenario_dir, "audio")
+
+
+def prepare_play(scenario_dir):
+    return prepare_songs(scenario_dir, "play")
 
 
 def prepare_empty(_scenario_dir):
@@ -264,10 +266,10 @@ def check_audio(events, _lines):
         else:
             if clock_time < 1.0:
                 failures.append(f"audio=clock time {clock_time:.3f} is below 1.0")
-            if clock_time > FIXTURE_DURATION:
+            if clock_time > ALPHA_DURATION:
                 failures.append(
                     f"audio=clock time {clock_time:.3f} exceeds fixture duration "
-                    f"{FIXTURE_DURATION:.1f}"
+                    f"{ALPHA_DURATION:.1f}"
                 )
 
     stopped_index, _ = find(lambda event: event.get("audio") == "stopped")
@@ -289,11 +291,89 @@ def check_audio(events, _lines):
     return failures
 
 
+def check_play(events, _lines):
+    failures = []
+    if len(events) < 4:
+        failures.append(f"expected at least 4 events, got {len(events)}")
+        return failures
+    first = events[0]
+    if first.get("screen") != "songlist":
+        failures.append(f"event 0: expected screen=songlist, got {first.get('screen')!r}")
+    if first.get("songs") != "2":
+        failures.append(f"event 0: expected songs=2, got {first.get('songs')!r}")
+    if first.get("titles") != "Alpha|Beta":
+        failures.append(
+            f"event 0: expected titles=Alpha|Beta, got {first.get('titles')!r}"
+        )
+
+    gameplay_index = next(
+        (
+            index
+            for index, event in enumerate(events)
+            if event.get("screen") == "gameplay"
+        ),
+        None,
+    )
+    if gameplay_index is None:
+        failures.append("expected a screen=gameplay event")
+    elif events[gameplay_index].get("song") != "Alpha":
+        failures.append(
+            "gameplay event: expected song=Alpha, got "
+            f"{events[gameplay_index].get('song')!r}"
+        )
+
+    results_index = next(
+        (
+            index
+            for index, event in enumerate(events)
+            if event.get("screen") == "results"
+        ),
+        None,
+    )
+    if results_index is None:
+        failures.append("expected a screen=results event")
+    else:
+        results = events[results_index]
+        expected = {
+            "song": "Alpha",
+            "score": "16000",
+            "max_combo": "16",
+            "marvelous": "16",
+            "perfect": "0",
+            "great": "0",
+            "good": "0",
+            "boo": "0",
+            "miss": "0",
+        }
+        for key, value in expected.items():
+            if results.get(key) != value:
+                failures.append(
+                    f"results event: expected {key}={value}, got {results.get(key)!r}"
+                )
+
+    if (
+        gameplay_index is not None
+        and results_index is not None
+        and gameplay_index >= results_index
+    ):
+        failures.append("expected screen=gameplay before screen=results")
+
+    last = events[-1]
+    if last.get("screen") != "songlist":
+        failures.append(
+            f"last event: expected screen=songlist, got {last.get('screen')!r}"
+        )
+    elif results_index is None or results_index >= len(events) - 1:
+        failures.append("expected screen=songlist after screen=results")
+    return failures
+
+
 SCENARIOS = {
     "boot": {"prepare": prepare_boot, "check": check_boot},
     "menu": {"prepare": prepare_menu, "check": check_menu},
     "empty": {"prepare": prepare_empty, "check": check_empty},
     "audio": {"prepare": prepare_audio, "check": check_audio},
+    "play": {"prepare": prepare_play, "check": check_play},
 }
 
 

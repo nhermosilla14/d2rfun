@@ -2,7 +2,7 @@
 
 D2R is an open-source dance rhythm game for the PlayStation 2, in the spirit of Dance Dance Revolution. It plays StepMania-format songs loaded from a USB drive and supports USB dance mats as well as regular PS2 controllers and controller-port dance mats. It is built with [PS2SDK](https://github.com/ps2dev/ps2sdk).
 
-> **Status:** early development. The repository builds a PS2 ELF with an embedded IOP boot stack that mounts a USB drive, scans `D2R/SONGS/` for converted songs and shows a navigable song list; selecting a song streams its WAV audio, while the gameplay screen is still a placeholder without note scrolling or judging yet.
+> **Status:** early development. The repository builds a PS2 ELF with an embedded IOP boot stack that mounts a USB drive, scans `D2R/SONGS/` for converted songs, and plays them: four-lane arrow gameplay driven by an audio-derived song clock, DDR-style timing judgements, combo and score, and a results screen.
 
 ## Prerequisites
 
@@ -35,9 +35,11 @@ make clean    # removes build output
 With a prepared USB drive holding at least one converted song, the game shows the song list with each song's `#TITLE` (folder name when empty) and `#ARTIST`:
 
 - D-pad Up/Down moves the selection.
-- Cross (or Start) opens the gameplay screen and starts streaming the selected song's WAV (`#MUSIC`) from its folder. The screen is still a placeholder that shows the song title and four empty, tinted lane receptors; note scrolling and judging are not implemented yet.
-- Circle (or Select) stops the audio and returns from the gameplay screen to the song list.
-- If the WAV cannot be opened or is not PCM, 2-channel, 44100 Hz, 16-bit audio, an "Audio error" message shows the reason; Cross or Circle returns to the song list.
+- Cross (or Start) loads the selected song's `.sm` chart, streams its WAV (`#MUSIC`) from the song folder and opens the gameplay screen. Four arrow lanes scroll notes toward the receptors at the top of the screen, synced to the audio playback position.
+- Hit each arrow when it reaches its receptor using the d-pad or the face buttons in the same positions: Square = left, Cross = down, Triangle = up, Circle = right. The timing windows are Marvelous (22.5 ms), Perfect (45 ms), Great (90 ms), Good (135 ms), Boo (180 ms) and Miss (past the window). Non-Miss hits build combo and score; Miss breaks the combo. The HUD shows the song title, score, current combo and a judgement flash, and receptors brighten while their lane is held or recently hit.
+- Start or Select quits the current song and returns to the song list without showing results.
+- When the song ends (all notes judged and the audio finished), the results screen shows the score, max combo and the count of each judgement. Cross or Circle returns to the song list; starting another song resets all gameplay state.
+- If the `.sm` chart cannot be loaded, a "Song error" message ("Cannot load song chart") shows. If the WAV cannot be opened or is not PCM, 2-channel, 44100 Hz, 16-bit audio, an "Audio error" message shows the reason. Cross or Circle returns to the song list from either message.
 
 Without a USB drive the game shows a "No USB drive" message; with a mounted drive that has no songs it shows "No songs found". Both screens stay responsive.
 
@@ -119,16 +121,17 @@ Build and run:
 make && make test-e2e
 ```
 
-`make test-e2e` uses `.venv/bin/python` when it exists. By default it runs four scenarios in order, each with its own FAT32 USB image and `D2R/TEST.TXT` pointing at a scenario in the game:
+`make test-e2e` uses `.venv/bin/python` when it exists. By default it runs five scenarios in order, each with its own FAT32 USB image and `D2R/TEST.TXT` pointing at a scenario in the game:
 
 - `boot`: logs the module load results and USB state to `D2R/RESULT.TXT`; the test asserts every module loaded, `boot=ok` and `usb=mounted`.
-- `menu`: generates two fixture songs (`Alpha`, `Beta`) with 3 s sine WAVs and converts them with `tools/convert_song.py` into `D2R/SONGS/Test/`. The test asserts the song list reports both titles, that an injected Down then Cross opens the gameplay screen for `Beta`, and that an injected Circle returns to the song list.
+- `menu`: generates two fixture songs with sine WAVs and converts them with `tools/convert_song.py` into `D2R/SONGS/Test/`: `Alpha` (16 tap notes at 120 BPM over a 10 s WAV) and `Beta` (4 tap notes over a 4 s WAV). The test asserts the song list reports both titles, that an injected Down then Cross opens the gameplay screen for `Beta`, and that an injected Start/Select returns to the song list.
 - `empty`: uses a USB image without songs and asserts the game logs the `no_songs` message state.
-- `audio`: uses the same fixture songs, opens `Alpha` from the song list and asserts the game reports `audio=started`, an `audio=clock` position of at least 1.0 s and at most the 3 s fixture duration, `audio=stopped` after Circle, and a final song list state.
+- `audio`: uses the same fixture songs, opens `Alpha` from the song list and asserts the game reports `audio=started`, an `audio=clock` position of at least 1.0 s and at most the 10 s `Alpha` duration, `audio=stopped` after Start/Select, and a final song list state.
+- `play`: uses the same fixture songs, opens `Alpha` from the song list with autoplay enabled (it presses each note at its ideal time through the normal judgement path) and asserts the event order: song list with `Alpha|Beta`, gameplay for `Alpha`, results with `score=16000`, `max_combo=16`, `marvelous=16` and all other judgement counts 0, and a final song list after Cross.
 
 Extra scenario names can be passed to `python3 tools/e2e_test.py <scenario>`.
 
-Artifacts are kept under `build/e2e/<scenario>/`: `usb.img`, `gamecfg.ini`, `pcsx2.log` and `pcsx2.out` (the `menu` and `audio` scenarios also keep their generated `src/` and `staging/` fixtures).
+Artifacts are kept under `build/e2e/<scenario>/`: `usb.img`, `gamecfg.ini`, `pcsx2.log` and `pcsx2.out` (the `menu`, `audio` and `play` scenarios also keep their generated `src/` and `staging/` fixtures).
 
 ## Project layout
 
@@ -139,9 +142,9 @@ src/ps2/main.c             Entry point and frame loop
 src/ps2/boot.c/.h          IOP reset, embedded modules, USB mount wait
 src/ps2/input.c/.h         libpad polling, button bindings and edge detection
 src/ps2/storage.c/.h       USB song scan (mass:/D2R/SONGS) and song entries
-src/ps2/app.c/.h           Screen state machine: song list, gameplay stub, messages
+src/ps2/app.c/.h           Screen state machine: song list, gameplay, results, messages
 src/ps2/audio.c/.h         audsrv streaming thread and audio-derived song clock
-src/ps2/render.c/.h        gsKit init, font/arrow textures, song list/gameplay/message screens
+src/ps2/render.c/.h        gsKit init, font/arrow textures, song list/gameplay/results/message screens
 src/ps2/font8x8.h          Public-domain 8x8 bitmap font data
 src/ps2/testmode.c/.h      TEST.TXT scenario runner, input injection and RESULT.TXT writer
 src/core/input.h           Semantic input bits shared by app and test mode

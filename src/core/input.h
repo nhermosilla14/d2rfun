@@ -10,5 +10,6 @@
 #define INPUT_CONFIRM (1u << 4)
 #define INPUT_BACK (1u << 5)
 #define INPUT_START (1u << 6)
+#define INPUT_SELECT (1u << 7)
 
 #endif

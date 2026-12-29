@@ -17,7 +17,11 @@ static void render_app(void)
         render_song_list(storage_count(), app_selected());
         break;
     case APP_GAMEPLAY:
-        render_gameplay(app_current_title());
+        render_gameplay(app_current_title(), app_chart(), app_gameplay(),
+                        audio_song_time(), input_state(), app_lane_flash());
+        break;
+    case APP_RESULTS:
+        render_results(app_current_title(), app_gameplay());
         break;
     case APP_MESSAGE:
         render_message(app_message_title(), app_message_detail());

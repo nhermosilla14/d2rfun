@@ -1,7 +1,10 @@
 #ifndef D2R_RENDER_H
 #define D2R_RENDER_H
 
+#include <stdint.h>
 #include <tamtypes.h>
+
+#include "core/gameplay.h"
 
 #define RENDER_WIDTH 640
 #define RENDER_HEIGHT 448
@@ -21,8 +24,12 @@ void render_text(int x, int y, int scale, u32 color, const char *format, ...);
 /* Song list: header, up to 8 visible rows around the selection, hints. */
 void render_song_list(int count, int selected);
 
-/* Gameplay placeholder: title, four tinted lane receptors and footer. */
-void render_gameplay(const char *title);
+/* Gameplay: lanes, receptors, scrolling notes, HUD, judgement flash. */
+void render_gameplay(const char *title, const Chart *chart, const Gameplay *play,
+                     float now, uint32_t held, const float *lane_flash);
+
+/* Results: score, max combo and judgement counts for the finished song. */
+void render_results(const char *title, const Gameplay *play);
 
 /* Centered message screen with a warn title and wrapped detail text. */
 void render_message(const char *title, const char *detail);

@@ -2,6 +2,7 @@
 #include <stdio.h>
 
 #include "core/input.h"
+#include "core/simfile.h"
 #include "ps2/app.h"
 #include "ps2/audio.h"
 #include "ps2/boot.h"
@@ -12,16 +13,57 @@
 #define MSG_NO_SONGS_TITLE "No songs found"
 #define MSG_NO_SONGS_DETAIL "Convert songs with tools/convert_song.py"
 #define MSG_AUDIO_ERROR_TITLE "Audio error"
+#define MSG_SONG_ERROR_TITLE "Song error"
+#define MSG_SONG_ERROR_DETAIL "Cannot load song chart"
 
+/* Large buffers stay off the EE stack. */
+static char g_sm_text[SIM_MAX_TEXT_SIZE];
+static Chart g_chart;
+static Gameplay g_gameplay;
+static float g_lane_flash[SIM_LANES];
+static int g_playing_song = -1;
+static int g_autoplay;
 static AppState g_state;
 static AppMessage g_message;
 static int g_selected;
+
+static int load_chart(const SongEntry *song)
+{
+    char path[STORAGE_FOLDER_LEN + STORAGE_SM_NAME_LEN + 2];
+    FILE *file;
+    size_t length;
+    int written;
+
+    if (song->sm_name[0] == '\0') {
+        return 0;
+    }
+    written = snprintf(path, sizeof(path), "%s/%s", song->folder, song->sm_name);
+    if (written < 0 || (size_t)written >= sizeof(path)) {
+        return 0;
+    }
+    file = fopen(path, "rb");
+    if (!file) {
+        return 0;
+    }
+    length = fread(g_sm_text, 1, sizeof(g_sm_text), file);
+    if (length == sizeof(g_sm_text) && fgetc(file) != EOF) {
+        fclose(file);
+        return 0;
+    }
+    fclose(file);
+    return sim_parse(g_sm_text, length, &g_chart) == SIM_OK;
+}
 
 static void start_song(const SongEntry *song)
 {
     char path[STORAGE_FOLDER_LEN + SIM_MUSIC_NAME_LEN + 2];
     int ok = 0;
 
+    if (!load_chart(song)) {
+        g_state = APP_MESSAGE;
+        g_message = APP_MESSAGE_SONG_ERROR;
+        return;
+    }
     if (song->music[0] != '\0') {
         int written = snprintf(path, sizeof(path), "%s/%s", song->folder,
                                song->music);
@@ -33,12 +75,17 @@ static void start_song(const SongEntry *song)
     } else {
         audio_start(NULL);
     }
-    if (ok) {
-        g_state = APP_GAMEPLAY;
-    } else {
+    if (!ok) {
         g_state = APP_MESSAGE;
         g_message = APP_MESSAGE_AUDIO_ERROR;
+        return;
     }
+    gameplay_init(&g_gameplay, &g_chart);
+    for (int lane = 0; lane < SIM_LANES; lane++) {
+        g_lane_flash[lane] = -1000.0f;
+    }
+    g_playing_song = g_selected;
+    g_state = APP_GAMEPLAY;
 }
 
 void app_init(void)
@@ -46,6 +93,8 @@ void app_init(void)
     storage_scan();
     g_selected = 0;
     g_message = APP_MESSAGE_NONE;
+    g_playing_song = -1;
+    g_autoplay = 0;
 
     if (!boot_usb_mounted()) {
         g_state = APP_MESSAGE;
@@ -55,6 +104,55 @@ void app_init(void)
         g_message = APP_MESSAGE_NO_SONGS;
     } else {
         g_state = APP_SONG_LIST;
+    }
+}
+
+void app_set_autoplay(int enabled)
+{
+    g_autoplay = enabled != 0;
+}
+
+int app_autoplay(void)
+{
+    return g_autoplay;
+}
+
+static void update_gameplay(uint32_t pressed)
+{
+    static const uint32_t lane_bits[SIM_LANES] = {
+        INPUT_LEFT, INPUT_DOWN, INPUT_UP, INPUT_RIGHT
+    };
+    JudgementEvent events[8];
+    float now = audio_song_time();
+    int lane;
+
+    if (g_autoplay) {
+        gameplay_autoplay(&g_gameplay, &g_chart, now);
+    }
+    for (lane = 0; lane < SIM_LANES; lane++) {
+        if (pressed & lane_bits[lane]) {
+            int judgement = gameplay_press(&g_gameplay, &g_chart, lane, now);
+            if (judgement >= 0) {
+                g_lane_flash[lane] = now;
+            }
+        }
+    }
+    for (;;) {
+        int count = gameplay_advance(&g_gameplay, &g_chart, now, events, 8);
+        if (count <= 0) {
+            break;
+        }
+        for (int i = 0; i < count; i++) {
+            g_lane_flash[events[i].lane] = events[i].judgement_time;
+        }
+    }
+    if (pressed & (INPUT_START | INPUT_SELECT)) {
+        audio_stop();
+        g_state = APP_SONG_LIST;
+    } else if (gameplay_check_finished(&g_gameplay, &g_chart, now,
+                                       audio_is_finished())) {
+        audio_stop();
+        g_state = APP_RESULTS;
     }
 }
 
@@ -82,8 +180,10 @@ void app_update(uint32_t pressed, uint32_t held)
         }
         break;
     case APP_GAMEPLAY:
-        if (pressed & (INPUT_BACK | INPUT_START)) {
-            audio_stop();
+        update_gameplay(pressed);
+        break;
+    case APP_RESULTS:
+        if (pressed & (INPUT_CONFIRM | INPUT_BACK)) {
             g_state = APP_SONG_LIST;
         }
         break;
@@ -108,16 +208,31 @@ int app_selected(void)
 
 const SongEntry *app_current_song(void)
 {
-    if (g_state != APP_GAMEPLAY) {
+    if (g_state != APP_GAMEPLAY && g_state != APP_RESULTS) {
         return NULL;
     }
-    return storage_song(g_selected);
+    return storage_song(g_playing_song);
 }
 
 const char *app_current_title(void)
 {
     const SongEntry *song = app_current_song();
     return song ? song->title : "";
+}
+
+const Gameplay *app_gameplay(void)
+{
+    return &g_gameplay;
+}
+
+const Chart *app_chart(void)
+{
+    return &g_chart;
+}
+
+const float *app_lane_flash(void)
+{
+    return g_lane_flash;
 }
 
 AppMessage app_message(void)
@@ -134,6 +249,8 @@ const char *app_message_reason(void)
         return "no_songs";
     case APP_MESSAGE_AUDIO_ERROR:
         return "audio_error";
+    case APP_MESSAGE_SONG_ERROR:
+        return "song_error";
     case APP_MESSAGE_NONE:
     default:
         return "";
@@ -149,6 +266,8 @@ const char *app_message_title(void)
         return MSG_NO_SONGS_TITLE;
     case APP_MESSAGE_AUDIO_ERROR:
         return MSG_AUDIO_ERROR_TITLE;
+    case APP_MESSAGE_SONG_ERROR:
+        return MSG_SONG_ERROR_TITLE;
     case APP_MESSAGE_NONE:
     default:
         return "";
@@ -164,6 +283,8 @@ const char *app_message_detail(void)
         return MSG_NO_SONGS_DETAIL;
     case APP_MESSAGE_AUDIO_ERROR:
         return audio_error_string();
+    case APP_MESSAGE_SONG_ERROR:
+        return MSG_SONG_ERROR_DETAIL;
     case APP_MESSAGE_NONE:
     default:
         return "";
