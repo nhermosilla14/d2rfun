@@ -1,5 +1,7 @@
 # D2R
 
+![D2R gameplay capture](docs/screenshots/gameplay.png)
+
 D2R is an open-source dance rhythm game for the PlayStation 2, in the spirit of Dance Dance Revolution. It plays StepMania-format songs loaded from a USB drive or MMCE memory-card storage (SD2PSX, MemCard PRO2 and other MMCE devices) and supports USB dance mats as well as regular PS2 controllers and controller-port dance mats. It is built with [PS2SDK](https://github.com/ps2dev/ps2sdk). The USB support part is actually the main reason why I did this: I wanted something like Guitar Fun (by Hermes), but for DDR songs, and I only had a cheap USB dance mat available.
 
 > **Disclaimer**: This is very much done using AI. I did design most of it and provide some guidance, but the implementation relies heavily on AI-generated code and logic and it will remain as such, since I don't care (it's just a hobby project).
@@ -228,6 +230,7 @@ src/ps2/assets_meta.h      generated font metrics and background tile layout
 assets/source/             design references, backgrounds and boot splash artwork
 assets/fonts/              Montserrat Black Italic and its OFL license
 assets/generated/          generated embedded texture binaries
+docs/screenshots/          README gameplay capture from the running PS2 build
 tools/build_assets.py      converts source artwork/font into embedded assets
 src/ps2/testmode.c/.h      TEST.TXT scenario runner, input injection and RESULT.TXT writer
 src/core/input.h           Semantic input bits shared by app and test mode
