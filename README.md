@@ -2,7 +2,7 @@
 
 D2R is an open-source dance rhythm game for the PlayStation 2, in the spirit of Dance Dance Revolution. It plays StepMania-format songs loaded from a USB drive and supports USB dance mats as well as regular PS2 controllers and controller-port dance mats. It is built with [PS2SDK](https://github.com/ps2dev/ps2sdk).
 
-> **Status:** early development. The repository builds a PS2 ELF with an embedded IOP boot stack that mounts a USB drive, scans `D2R/SONGS/` for converted songs, and lets you pick a song and chart difficulty, and plays the chart: four-lane arrow gameplay driven by an audio-derived song clock, DDR-style timing judgements, combo and score, and a results screen.
+> **Status:** early development. The repository builds a PS2 ELF with an embedded IOP boot stack that mounts a USB drive, scans `D2R/SONGS/` for converted songs, lets you pick a song and chart difficulty, and plays the chart with a neon D2RFun presentation: four-lane arrow gameplay driven by an audio-derived song clock, DDR-style timing judgements, combo and score, results, and a 48 kHz audio stream.
 
 ## Prerequisites
 
@@ -69,6 +69,22 @@ make reset    # ps2client reset
 ```
 
 For a standalone PS2, copy `d2r.elf` to a USB drive or memory card and launch it with uLaunchELF.
+
+## Interface assets
+
+The UI artwork lives under `assets/`:
+
+- `assets/source/` holds the design references and backgrounds (`background_with_hud.jpeg`, `menu_background.jpeg`, and the original mockups).
+- `assets/fonts/Montserrat-BlackItalic.ttf` is the display font, distributed under the SIL Open Font License (`assets/fonts/OFL.txt`).
+- `assets/generated/*.bin` contains the raw texture data (power-of-two tiled backgrounds in 16-bit color, RGBA arrows extracted from the design, and the bitmap font atlas) that `src/ps2/assets_blob.S` embeds into `d2r.elf`.
+- `src/ps2/font.c` renders antialiased text from the embedded font atlas; `src/ps2/texupload.c` uploads the textures into GS VRAM at boot.
+
+The generated `.bin` files are committed so a normal `make` needs only PS2SDK. To regenerate them after changing source artwork or the font, install the asset tooling and run the generator:
+
+```sh
+python3 -m pip install -r requirements-assets.txt
+python3 tools/build_assets.py
+```
 
 ## Preparing songs
 
@@ -153,8 +169,15 @@ src/iop/hidpad/            custom IOP USB HID dance mat driver (d2rpad:state)
 src/ps2/storage.c/.h       USB song scan (mass:/D2R/SONGS) and song entries
 src/ps2/app.c/.h           Screen state machine: song list, difficulty list, gameplay, results, messages
 src/ps2/audio.c/.h         audsrv streaming thread and audio-derived song clock
-src/ps2/render.c/.h        gsKit init, font/arrow textures, song list/difficulty/gameplay/results/message screens
-src/ps2/font8x8.h          Public-domain 8x8 bitmap font data
+src/ps2/render.c/.h        gsKit init, tiled backgrounds, arrows and all game screens
+src/ps2/font.c/.h          TTF-derived bitmap font atlas rendering
+src/ps2/texupload.c/.h     batched GS VRAM texture uploader
+src/ps2/assets_blob.S      embeds generated UI textures with .incbin
+src/ps2/assets_meta.h      generated font metrics and background tile layout
+assets/source/             design references and background artwork
+assets/fonts/              Montserrat Black Italic and its OFL license
+assets/generated/          generated embedded texture binaries
+tools/build_assets.py      converts source artwork/font into embedded assets
 src/ps2/testmode.c/.h      TEST.TXT scenario runner, input injection and RESULT.TXT writer
 src/core/input.h           Semantic input bits shared by app and test mode
 src/core/hidpad.c/.h       DragonRise 0079:0011 HID report decoder and panel mapping

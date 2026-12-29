@@ -1,0 +1,3 @@
+# Dependencies for regenerating the embedded UI assets (assets/generated/*.bin).
+# Normal builds use the committed generated binaries and do not need Pillow.
+Pillow

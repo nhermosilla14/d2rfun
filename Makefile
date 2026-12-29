@@ -9,7 +9,8 @@ GEN_SRCS = $(addprefix $(GEN_DIR)/,$(addsuffix _irx.c,$(IRX_MODULES))) \
 	$(GEN_DIR)/d2r_hidpad_irx.c
 GEN_OBJS = $(GEN_SRCS:.c=.o)
 
-EE_OBJS = src/ps2/main.o src/ps2/boot.o src/ps2/render.o src/ps2/input.o \
+EE_OBJS = src/ps2/main.o src/ps2/boot.o src/ps2/render.o src/ps2/font.o src/ps2/texupload.o \
+	src/ps2/assets_blob.o src/ps2/input.o \
 	src/ps2/storage.o src/ps2/app.o src/ps2/audio.o src/ps2/testmode.o \
 	src/core/simfile.o src/core/gameplay.o src/core/wav.o src/core/hidpad.o \
 	$(GEN_OBJS)
@@ -69,6 +70,11 @@ test-e2e:
 	$(PYTHON_E2E) tools/e2e_test.py
 
 ifneq ($(NEEDS_PS2SDK),)
+ASSET_BINS = $(wildcard assets/generated/*.bin)
+
+src/ps2/assets_blob.o: src/ps2/assets_blob.S $(ASSET_BINS)
+	$(EE_CC) $(EE_CFLAGS) -c $< -o $@
+
 $(HIDPAD_IRX): $(wildcard $(HIDPAD_DIR)/*.c) $(wildcard $(HIDPAD_DIR)/*.h) \
 		$(HIDPAD_DIR)/imports.lst $(HIDPAD_DIR)/Makefile
 	+$(MAKE) -C $(HIDPAD_DIR)

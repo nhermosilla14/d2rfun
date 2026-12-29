@@ -11,7 +11,7 @@
 #define MSG_NO_USB_TITLE "No USB drive"
 #define MSG_NO_USB_DETAIL "Connect a USB drive with songs and restart"
 #define MSG_NO_SONGS_TITLE "No songs found"
-#define MSG_NO_SONGS_DETAIL "Convert songs with tools/convert_song.py"
+#define MSG_NO_SONGS_DETAIL "Add converted songs under D2R/SONGS on the USB drive"
 #define MSG_AUDIO_ERROR_TITLE "Audio error"
 #define MSG_SONG_ERROR_TITLE "Song error"
 #define MSG_SONG_ERROR_DETAIL "Cannot load song chart"

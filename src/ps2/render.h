@@ -19,25 +19,31 @@ void render_init(void);
 void render_begin(void);
 void render_end(void);
 
-/* Draws formatted text with the 8x8 bitmap font. Scale is a pixel multiplier
- * (2 or 3 for normal text); newlines advance to the next line at x. */
+/* Draws formatted text with the embedded display font. Scale is a height
+ * multiplier relative to the reference 8-pixel size (2 is 16 px tall); newlines
+ * advance to the next line at x. Used for the test-mode indicator. */
 void render_text(int x, int y, int scale, u32 color, const char *format, ...);
 
-/* Song list: header, up to 8 visible rows around the selection, hints. */
+/* Song list: menu background logo, up to 5 visible rows around the selection,
+ * footer hints. */
 void render_song_list(int count, int selected);
 
-/* Difficulty list for the chosen song: title, song name, difficulty/meter rows. */
+/* Difficulty list for the chosen song: plaque, song name, up to 5 visible
+ * difficulty/meter rows, footer hints. */
 void render_difficulty(const char *title, const Chart *charts, int count,
                        int selected);
 
-/* Gameplay: lanes, receptors, scrolling notes, HUD, judgement flash. */
+/* Gameplay: HUD background, title/score/progress, receptors, scrolling notes,
+ * combo, judgement flash and footer hints. */
 void render_gameplay(const char *title, const Chart *chart, const Gameplay *play,
                      float now, uint32_t held, const float *lane_flash);
 
-/* Results: score, max combo and judgement counts for the finished song. */
-void render_results(const char *title, const Gameplay *play);
+/* Results: plaque, song info, score, max combo and judgement counts. */
+void render_results(const char *title, const Chart *chart, const Gameplay *play);
 
-/* Centered message screen with a warn title and wrapped detail text. */
-void render_message(const char *title, const char *detail);
+/* Centered message screen with a title plaque and wrapped detail text over the
+ * menu background. show_continue draws the dismiss hint when songs can be
+ * returned to. */
+void render_message(const char *title, const char *detail, int show_continue);
 
 #endif

@@ -15,6 +15,7 @@ venv/
 .pytest_cache/
 
 # Local environment and secrets
+songs/
 .env
 .env.*
 *.pem

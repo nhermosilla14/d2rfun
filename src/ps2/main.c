@@ -27,10 +27,11 @@ static void render_app(void)
                         audio_song_time(), input_state(), app_lane_flash());
         break;
     case APP_RESULTS:
-        render_results(app_current_title(), app_gameplay());
+        render_results(app_current_title(), app_chart(), app_gameplay());
         break;
     case APP_MESSAGE:
-        render_message(app_message_title(), app_message_detail());
+        render_message(app_message_title(), app_message_detail(),
+                       storage_count() > 0);
         break;
     }
 }
