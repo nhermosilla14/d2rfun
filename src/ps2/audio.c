@@ -7,7 +7,8 @@
 #include <kernel.h>
 #include <timer.h>
 
-#include "core/wav.h"
+#include "core/resample.h"
+#include "ps2/audiodecode.h"
 #include "ps2/audio.h"
 
 /* Compensates for the audio already rendered into the SPU2 block buffers
@@ -16,12 +17,16 @@
  * hardware if notes feel early or late. */
 #define AUDIO_LATENCY_SEC 0.0107f
 
-#define AUDIO_HEADER_PREFIX_SIZE 4096
 #define AUDIO_RING_BYTES (1024 * 1024)
 #define AUDIO_READ_CHUNK 32768
 #define AUDIO_FEED_CHUNK 4096
 #define AUDIO_RING_GUARD_BYTES 4
-#define AUDIO_THREAD_STACK_SIZE (32 * 1024)
+#define AUDIO_FEEDER_STACK_SIZE (32 * 1024)
+#define AUDIO_READER_STACK_SIZE (128 * 1024)
+#define AUDIO_OUTPUT_RATE 48000u
+/* Start audsrv once about 170 ms of PCM is decoded (or immediately at EOF). */
+#define AUDIO_PREBUFFER_BYTES (32u * 1024u)
+#define PCM_OUTPUT_FRAMES 2048u
 /* Lower number = higher priority on the EE. The render loop runs at priority
  * 16 (it busy-waits on GS/DMA registers, so it must never be the highest
  * priority thread or workers would starve). The feeder runs often and
@@ -39,9 +44,12 @@
 #define AUDIO_BYTES_PER_FRAME 4 /* 16-bit stereo */
 
 static char g_ring[AUDIO_RING_BYTES] __attribute__((aligned(64)));
-static uint8_t g_header[AUDIO_HEADER_PREFIX_SIZE] __attribute__((aligned(64)));
-static uint8_t g_reader_stack[AUDIO_THREAD_STACK_SIZE] __attribute__((aligned(16)));
-static uint8_t g_feeder_stack[AUDIO_THREAD_STACK_SIZE] __attribute__((aligned(16)));
+static uint8_t g_reader_stack[AUDIO_READER_STACK_SIZE] __attribute__((aligned(16)));
+static uint8_t g_feeder_stack[AUDIO_FEEDER_STACK_SIZE] __attribute__((aligned(16)));
+static PcmResampler g_resampler;
+static int16_t g_pcm_out[PCM_OUTPUT_FRAMES * 2];
+static int g_resampler_active;
+static uint32_t g_resampler_rate;
 
 /* Session state shared between the main thread, the reader and the feeder.
  * All scalars are 32-bit aligned volatile values; the ring is single
@@ -127,56 +135,18 @@ static void snapshot_clock(float *seconds, uint32_t *us, int *running)
     } while ((seq & 1u) != 0 || seq != g_clock_seq);
 }
 
-static void reader_thread(void *arg)
+static int ring_write(const void *data, size_t bytes)
 {
-    WavInfo info;
-    WavError error;
-    size_t header_len;
-    uint32_t remaining;
-    FILE *file;
+    const uint8_t *src = (const uint8_t *)data;
 
-    (void)arg;
-    file = fopen(g_path, "rb");
-    if (file == NULL) {
-        set_error("cannot open WAV file");
-        g_failed = 1;
-        g_reader_done = 1;
-        ExitThread();
-    }
-    g_file = file;
-    header_len = fread(g_header, 1, sizeof(g_header), file);
-    error = wav_parse(g_header, header_len, &info);
-    if (error != WAV_OK) {
-        if (error == WAV_ERR_TRUNCATED) {
-            set_error("truncated WAV header");
-        } else if (error == WAV_ERR_UNSUPPORTED) {
-            set_error("unsupported WAV format");
-        } else {
-            set_error("invalid WAV header");
-        }
-        g_failed = 1;
-        g_reader_done = 1;
-        ExitThread();
-    }
-    if (fseek(file, (long)info.data_offset, SEEK_SET) != 0) {
-        set_error("cannot seek WAV file");
-        g_failed = 1;
-        g_reader_done = 1;
-        ExitThread();
-    }
-    g_sample_rate = info.sample_rate;
-    g_data_bytes = info.data_bytes;
-    g_header_ready = 1;
-
-    remaining = info.data_bytes;
-    while (!g_stop && remaining > 0) {
+    while (bytes > 0 && !g_stop) {
         uint32_t head = g_ring_head;
-        uint32_t used = head - g_ring_tail;
+        uint32_t tail = g_ring_tail;
+        uint32_t used = head - tail;
         uint32_t free_bytes;
         uint32_t pos;
         uint32_t contig;
         uint32_t chunk;
-        size_t got;
 
         if (used >= (uint32_t)AUDIO_RING_BYTES) {
             DelayThread(AUDIO_IDLE_SLEEP_US);
@@ -185,27 +155,124 @@ static void reader_thread(void *arg)
         free_bytes = (uint32_t)AUDIO_RING_BYTES - used;
         pos = head % (uint32_t)AUDIO_RING_BYTES;
         contig = (uint32_t)AUDIO_RING_BYTES - pos;
-        chunk = AUDIO_READ_CHUNK;
+        chunk = (uint32_t)bytes;
         if (chunk > free_bytes) {
             chunk = free_bytes;
         }
         if (chunk > contig) {
             chunk = contig;
         }
-        if (chunk > remaining) {
-            chunk = remaining;
-        }
-        got = fread(g_ring + pos, 1, chunk, file);
-        if (got == 0) {
-            break;
-        }
-        g_ring_head = head + (uint32_t)got;
-        remaining -= (uint32_t)got;
+        memcpy(g_ring + pos, src, chunk);
+        g_ring_head = head + chunk;
+        src += chunk;
+        bytes -= chunk;
     }
-    if (remaining > 0) {
-        /* A file shorter than its header claims plays what was read. */
-        g_data_bytes = g_ring_head;
+    return !g_stop;
+}
+
+static void publish_ready(int force)
+{
+    if (!g_header_ready &&
+        (force || (g_ring_head - g_ring_tail) >= AUDIO_PREBUFFER_BYTES)) {
+        g_sample_rate = AUDIO_OUTPUT_RATE;
+        g_header_ready = 1;
     }
+}
+
+static int pcm_sink(void *user, const int16_t *frames, uint32_t frame_count,
+                    uint32_t sample_rate)
+{
+    uint32_t pulled;
+
+    (void)user;
+    if (frame_count == 0) {
+        return 0;
+    }
+    if (sample_rate == AUDIO_OUTPUT_RATE) {
+        if (!ring_write(frames, (size_t)frame_count * 4u)) {
+            return -1;
+        }
+    } else {
+        if (!g_resampler_active || g_resampler_rate != sample_rate) {
+            if (pcm_resampler_init(&g_resampler, sample_rate,
+                                   AUDIO_OUTPUT_RATE) != 0) {
+                return -1;
+            }
+            g_resampler_rate = sample_rate;
+            g_resampler_active = 1;
+        }
+        if (pcm_resampler_push(&g_resampler, frames, frame_count) != 0) {
+            return -1;
+        }
+        while ((pulled = pcm_resampler_pull(&g_resampler, g_pcm_out,
+                                            PCM_OUTPUT_FRAMES)) > 0) {
+            if (!ring_write(g_pcm_out, (size_t)pulled * 4u)) {
+                return -1;
+            }
+        }
+    }
+    g_data_bytes = g_ring_head;
+    publish_ready(0);
+    return 0;
+}
+
+static int flush_resampler(void)
+{
+    uint32_t pulled;
+
+    if (!g_resampler_active) {
+        return 1;
+    }
+    pcm_resampler_finish(&g_resampler);
+    while ((pulled = pcm_resampler_pull(&g_resampler, g_pcm_out,
+                                        PCM_OUTPUT_FRAMES)) > 0) {
+        if (!ring_write(g_pcm_out, (size_t)pulled * 4u)) {
+            return 0;
+        }
+    }
+    g_data_bytes = g_ring_head;
+    return 1;
+}
+
+static void reader_thread(void *arg)
+{
+    char decode_error[AUDIO_ERROR_LEN];
+    int result;
+
+    (void)arg;
+    g_file = fopen(g_path, "rb");
+    if (g_file == NULL) {
+        set_error("cannot open audio file");
+        g_failed = 1;
+        g_reader_done = 1;
+        ExitThread();
+    }
+    g_resampler_active = 0;
+    g_resampler_rate = 0;
+    decode_error[0] = '\0';
+    result = audio_decode_stream(g_file, g_path, pcm_sink, NULL, decode_error,
+                                 sizeof(decode_error));
+    if (g_stop) {
+        g_reader_done = 1;
+        ExitThread();
+    }
+    if (result != 0) {
+        set_error(decode_error[0] != '\0' ? decode_error
+                                           : "cannot decode audio");
+        g_failed = 1;
+        g_reader_done = 1;
+        ExitThread();
+    }
+    if (!flush_resampler()) {
+        if (!g_stop) {
+            set_error("audio stream stopped");
+            g_failed = 1;
+        }
+        g_reader_done = 1;
+        ExitThread();
+    }
+    g_data_bytes = g_ring_head;
+    publish_ready(1);
     g_reader_done = 1;
     ExitThread();
 }
@@ -457,11 +524,11 @@ int audio_start(const char *wav_path)
     g_error[0] = '\0';
 
     if (wav_path == NULL || wav_path[0] == '\0') {
-        set_error("missing WAV path");
+        set_error("missing audio path");
         return -1;
     }
     if (strlen(wav_path) >= sizeof(g_path)) {
-        set_error("WAV path too long");
+        set_error("audio path too long");
         return -1;
     }
     strcpy(g_path, wav_path);
@@ -483,6 +550,8 @@ int audio_start(const char *wav_path)
     g_clock_running = 0;
     g_last_time = -1.0f;
     g_file = NULL;
+    g_resampler_active = 0;
+    g_resampler_rate = 0;
     g_started = 1;
 
     if (!start_thread(&g_reader_id, reader_thread, g_reader_stack,

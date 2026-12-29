@@ -10,14 +10,16 @@ GEN_SRCS = $(addprefix $(GEN_DIR)/,$(addsuffix _irx.c,$(IRX_MODULES))) \
 GEN_OBJS = $(GEN_SRCS:.c=.o)
 
 EE_OBJS = src/ps2/main.o src/ps2/boot.o src/ps2/render.o src/ps2/font.o src/ps2/texupload.o \
-	src/ps2/assets_blob.o src/ps2/input.o \
+	src/ps2/assets_blob.o src/ps2/audiodecode.o src/ps2/input.o \
 	src/ps2/storage.o src/ps2/app.o src/ps2/audio.o src/ps2/testmode.o \
 	src/core/simfile.o src/core/gameplay.o src/core/wav.o src/core/hidpad.o \
+	src/core/resample.o \
 	$(GEN_OBJS)
-EE_INCS += -Isrc -I$(GSKIT)/include
-EE_LDFLAGS += -L$(GSKIT)/lib
+EE_INCS += -Isrc -I$(GSKIT)/include -I$(PS2SDK)/ports/include
+EE_LDFLAGS += -L$(GSKIT)/lib -L$(PS2SDK)/ports/lib
 EE_CFLAGS += -Wall -Wextra
-EE_LIBS = -lgskit -ldmakit -lpad -laudsrv -lfileXio -lpatches -ldebug -lm
+EE_LIBS = -lgskit -ldmakit -lpad -laudsrv -lfileXio -lpatches -ldebug \
+	-lvorbisfile -lvorbis -logg -lmad -lm
 
 PYTHON_E2E := $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
 

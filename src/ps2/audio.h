@@ -5,14 +5,14 @@
  * Returns 0 on success, -1 on failure (see audio_error_string()). */
 int audio_init(void);
 
-/* Starts a playback session for the WAV at wav_path and returns immediately:
- * opening the file, validating the header, configuring audsrv and streaming
- * happen in worker threads. The WAV must be PCM, 2 channels, 16-bit, 44100 or
- * 48000 Hz; audsrv is configured with the WAV's rate. Playback problems after
- * this call are reported asynchronously through audio_has_error(). Returns 0
- * when the session started, -1 on immediate failure (bad arguments or thread
- * creation failure; see audio_error_string()). */
-int audio_start(const char *wav_path);
+/* Starts a playback session for the audio file at audio_path and returns
+ * immediately: opening the file, sniffing/decoding MP3, OGG Vorbis or PCM WAV
+ * (16-bit stereo 44.1/48 kHz), resampling to 48 kHz, configuring audsrv and
+ * streaming happen in worker threads. Playback problems after this call are
+ * reported asynchronously through audio_has_error(). Returns 0 when the
+ * session started, -1 on immediate failure (bad arguments or thread creation
+ * failure; see audio_error_string()). */
+int audio_start(const char *audio_path);
 
 /* Stops the active session: mutes audsrv, joins the worker threads with
  * bounded waits, closes the file and clears the session state. Safe to call

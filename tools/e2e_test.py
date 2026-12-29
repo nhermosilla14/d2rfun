@@ -25,7 +25,7 @@ PINE_TIMEOUT = 20.0
 DONE_TIMEOUT = 120.0
 POLL_INTERVAL = 0.1
 STOP_TIMEOUT = 5.0
-DEFAULT_SCENARIOS = ("boot", "menu", "empty", "audio", "play", "difficulty")
+DEFAULT_SCENARIOS = ("boot", "menu", "empty", "audio", "play", "difficulty", "direct")
 ALPHA_DURATION = 10.0
 BETA_DURATION = 4.0
 FIXTURE_MEASURE = "1000\n0100\n0010\n0001"
@@ -115,17 +115,17 @@ def flatten_events(events):
     return merged
 
 
-def write_sine_wav(path, frequency=440.0, duration=0.75):
-    """Write a 16-bit, 48000 Hz, stereo PCM WAV accepted by the converter."""
-    frames = int(48000 * duration)
+def write_sine_wav(path, frequency=440.0, duration=0.75, rate=48000):
+    """Write a 16-bit stereo PCM WAV."""
+    frames = int(rate * duration)
     samples = bytearray()
     for index in range(frames):
-        value = int(12000 * math.sin(2 * math.pi * frequency * index / 48000))
+        value = int(12000 * math.sin(2 * math.pi * frequency * index / rate))
         samples.extend(struct.pack("<hh", value, value))
     with wave.open(str(path), "wb") as wav:
         wav.setnchannels(2)
         wav.setsampwidth(2)
-        wav.setframerate(48000)
+        wav.setframerate(rate)
         wav.writeframes(bytes(samples))
 
 
@@ -173,6 +173,67 @@ def prepare_play(scenario_dir):
 
 def prepare_difficulty(scenario_dir):
     return prepare_songs(scenario_dir, "difficulty")
+
+
+DIRECT_SONG_TEMPLATE = """#TITLE:Alpha;
+#ARTIST:Artist Alpha;
+#OFFSET:0.000;
+#BPMS:0.000=120.000;
+#STOPS:;
+#MUSIC:{music};
+{charts}"""
+
+
+def prepare_direct_song(scenario_dir, extension):
+    """Stage an unconverted StepMania folder with audio.<extension> as #MUSIC."""
+    work = scenario_dir / "direct_src"
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir(parents=True)
+    source_wav = work / "source.wav"
+    write_sine_wav(source_wav, frequency=440.0, duration=4.0, rate=44100)
+    if extension == "wav":
+        audio_path = source_wav
+    else:
+        if shutil.which("ffmpeg") is None:
+            raise ConvertError(
+                f"ffmpeg is required to build the direct {extension} fixture"
+            )
+        audio_path = work / f"audio.{extension}"
+        command = [
+            "ffmpeg", "-v", "error", "-y", "-i", str(source_wav),
+        ]
+        if extension == "mp3":
+            command += ["-c:a", "libmp3lame", "-b:a", "128k"]
+        else:
+            command += ["-c:a", "libvorbis", "-q:a", "2"]
+        command.append(str(audio_path))
+        result = subprocess.run(command, capture_output=True, text=True)
+        if result.returncode != 0 or not audio_path.is_file():
+            detail = (result.stderr or result.stdout or "").strip()
+            raise ConvertError(f"ffmpeg failed to build {extension} fixture: {detail}")
+
+    charts = CHART_TEMPLATE.format(difficulty="Easy", meter=2, rows=BETA_ROWS)
+    sm_text = DIRECT_SONG_TEMPLATE.format(
+        music=f"audio.{extension}", charts=charts
+    )
+    return {
+        "D2R/TEST.TXT": b"play\n",
+        "D2R/SONGS/Test/Alpha/Alpha.sm": sm_text.encode("utf-8"),
+        f"D2R/SONGS/Test/Alpha/audio.{extension}": audio_path.read_bytes(),
+    }
+
+
+def prepare_direct(scenario_dir):
+    return prepare_direct_song(scenario_dir, "wav")
+
+
+def prepare_direct_mp3(scenario_dir):
+    return prepare_direct_song(scenario_dir, "mp3")
+
+
+def prepare_direct_ogg(scenario_dir):
+    return prepare_direct_song(scenario_dir, "ogg")
 
 
 def prepare_empty(_scenario_dir):
@@ -513,6 +574,70 @@ def check_difficulty(events, _lines):
     return failures
 
 
+def check_direct(events, _lines):
+    failures = []
+    if len(events) < 5:
+        failures.append(f"expected at least 5 events, got {len(events)}")
+        return failures
+    first = events[0]
+    if first.get("screen") != "songlist":
+        failures.append(f"event 0: expected screen=songlist, got {first.get('screen')!r}")
+    if first.get("songs") != "1":
+        failures.append(f"event 0: expected songs=1, got {first.get('songs')!r}")
+    if first.get("titles") != "Alpha":
+        failures.append(f"event 0: expected titles=Alpha, got {first.get('titles')!r}")
+    difficulty = next(
+        (event for event in events if event.get("screen") == "difficulty"), None
+    )
+    if difficulty is None:
+        failures.append("expected a screen=difficulty event")
+    elif difficulty.get("difficulties") != "Easy:2":
+        failures.append(
+            "difficulty event: expected difficulties=Easy:2, got "
+            f"{difficulty.get('difficulties')!r}"
+        )
+    gameplay = next(
+        (event for event in events if event.get("screen") == "gameplay"), None
+    )
+    if gameplay is None:
+        failures.append("expected a screen=gameplay event")
+    elif gameplay.get("song") != "Alpha" or gameplay.get("difficulty") != "Easy":
+        failures.append(
+            "gameplay event: expected song=Alpha difficulty=Easy, got "
+            f"song={gameplay.get('song')!r} difficulty={gameplay.get('difficulty')!r}"
+        )
+    else:
+        if gameplay.get("meter") != "2":
+            failures.append(f"gameplay event: expected meter=2, got {gameplay.get('meter')!r}")
+    results = next(
+        (event for event in events if event.get("screen") == "results"), None
+    )
+    if results is None:
+        failures.append("expected a screen=results event")
+    else:
+        expected = {
+            "song": "Alpha",
+            "score": "4000",
+            "max_combo": "4",
+            "marvelous": "4",
+            "perfect": "0",
+            "great": "0",
+            "good": "0",
+            "boo": "0",
+            "miss": "0",
+        }
+        for key, value in expected.items():
+            if results.get(key) != value:
+                failures.append(
+                    f"results {key}: expected {value}, got {results.get(key)!r}"
+                )
+    if events[-1].get("screen") != "songlist":
+        failures.append(
+            f"last event: expected screen=songlist, got {events[-1].get('screen')!r}"
+        )
+    return failures
+
+
 SCENARIOS = {
     "boot": {"prepare": prepare_boot, "check": check_boot},
     "menu": {"prepare": prepare_menu, "check": check_menu},
@@ -520,6 +645,9 @@ SCENARIOS = {
     "audio": {"prepare": prepare_audio, "check": check_audio},
     "play": {"prepare": prepare_play, "check": check_play},
     "difficulty": {"prepare": prepare_difficulty, "check": check_difficulty},
+    "direct": {"prepare": prepare_direct, "check": check_direct},
+    "direct_mp3": {"prepare": prepare_direct_mp3, "check": check_direct},
+    "direct_ogg": {"prepare": prepare_direct_ogg, "check": check_direct},
 }
 
 
