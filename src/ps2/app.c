@@ -18,7 +18,9 @@
 
 /* Large buffers stay off the EE stack. */
 static char g_sm_text[SIM_MAX_TEXT_SIZE];
-static Chart g_chart;
+static Chart g_charts[SIM_MAX_CHARTS];
+static int g_chart_count;
+static int g_difficulty_selected;
 static Gameplay g_gameplay;
 static float g_lane_flash[SIM_LANES];
 static int g_playing_song = -1;
@@ -27,13 +29,16 @@ static AppState g_state;
 static AppMessage g_message;
 static int g_selected;
 
-static int load_chart(const SongEntry *song)
+static int load_charts(const SongEntry *song)
 {
     char path[STORAGE_FOLDER_LEN + STORAGE_SM_NAME_LEN + 2];
     FILE *file;
     size_t length;
     int written;
+    int count = 0;
+    SimError error;
 
+    g_chart_count = 0;
     if (song->sm_name[0] == '\0') {
         return 0;
     }
@@ -51,19 +56,31 @@ static int load_chart(const SongEntry *song)
         return 0;
     }
     fclose(file);
-    return sim_parse(g_sm_text, length, &g_chart) == SIM_OK;
+    error = sim_parse_charts(g_sm_text, length, g_charts, SIM_MAX_CHARTS, &count);
+    if (error != SIM_OK || count <= 0) {
+        return 0;
+    }
+    g_chart_count = count;
+    return 1;
 }
 
-static void start_song(const SongEntry *song)
+static void choose_song(const SongEntry *song)
 {
-    char path[STORAGE_FOLDER_LEN + SIM_MUSIC_NAME_LEN + 2];
-    int ok = 0;
-
-    if (!load_chart(song)) {
+    if (!load_charts(song)) {
         g_state = APP_MESSAGE;
         g_message = APP_MESSAGE_SONG_ERROR;
         return;
     }
+    g_playing_song = g_selected;
+    g_difficulty_selected = 0;
+    g_state = APP_DIFFICULTY;
+}
+
+static void start_song(const SongEntry *song, Chart *chart)
+{
+    char path[STORAGE_FOLDER_LEN + SIM_MUSIC_NAME_LEN + 2];
+    int ok = 0;
+
     if (song->music[0] != '\0') {
         int written = snprintf(path, sizeof(path), "%s/%s", song->folder,
                                song->music);
@@ -80,7 +97,7 @@ static void start_song(const SongEntry *song)
         g_message = APP_MESSAGE_AUDIO_ERROR;
         return;
     }
-    gameplay_init(&g_gameplay, &g_chart);
+    gameplay_init(&g_gameplay, chart);
     for (int lane = 0; lane < SIM_LANES; lane++) {
         g_lane_flash[lane] = -1000.0f;
     }
@@ -95,6 +112,8 @@ void app_init(void)
     g_message = APP_MESSAGE_NONE;
     g_playing_song = -1;
     g_autoplay = 0;
+    g_chart_count = 0;
+    g_difficulty_selected = 0;
 
     if (!boot_usb_mounted()) {
         g_state = APP_MESSAGE;
@@ -123,9 +142,15 @@ static void update_gameplay(uint32_t pressed)
         INPUT_LEFT, INPUT_DOWN, INPUT_UP, INPUT_RIGHT
     };
     JudgementEvent events[8];
+    Chart *chart = app_chart();
     float now;
     int lane;
 
+    if (!chart) {
+        audio_stop();
+        g_state = APP_SONG_LIST;
+        return;
+    }
     if (audio_has_error()) {
         audio_stop();
         g_state = APP_MESSAGE;
@@ -134,18 +159,18 @@ static void update_gameplay(uint32_t pressed)
     }
     now = audio_song_time();
     if (g_autoplay) {
-        gameplay_autoplay(&g_gameplay, &g_chart, now);
+        gameplay_autoplay(&g_gameplay, chart, now);
     }
     for (lane = 0; lane < SIM_LANES; lane++) {
         if (pressed & lane_bits[lane]) {
-            int judgement = gameplay_press(&g_gameplay, &g_chart, lane, now);
+            int judgement = gameplay_press(&g_gameplay, chart, lane, now);
             if (judgement >= 0) {
                 g_lane_flash[lane] = now;
             }
         }
     }
     for (;;) {
-        int count = gameplay_advance(&g_gameplay, &g_chart, now, events, 8);
+        int count = gameplay_advance(&g_gameplay, chart, now, events, 8);
         if (count <= 0) {
             break;
         }
@@ -156,7 +181,7 @@ static void update_gameplay(uint32_t pressed)
     if (pressed & (INPUT_START | INPUT_SELECT)) {
         audio_stop();
         g_state = APP_SONG_LIST;
-    } else if (gameplay_check_finished(&g_gameplay, &g_chart, now,
+    } else if (gameplay_check_finished(&g_gameplay, chart, now,
                                        audio_is_finished())) {
         audio_stop();
         g_state = APP_RESULTS;
@@ -169,20 +194,43 @@ void app_update(uint32_t pressed, uint32_t held)
 
     switch (g_state) {
     case APP_SONG_LIST:
-        if (pressed & INPUT_UP) {
-            if (g_selected > 0) {
-                g_selected--;
-            }
-        }
-        if (pressed & INPUT_DOWN) {
-            if (g_selected + 1 < storage_count()) {
-                g_selected++;
-            }
-        }
         if (pressed & INPUT_CONFIRM) {
             const SongEntry *song = storage_song(g_selected);
             if (song) {
-                start_song(song);
+                choose_song(song);
+            }
+        } else {
+            if (pressed & INPUT_UP) {
+                if (g_selected > 0) {
+                    g_selected--;
+                }
+            }
+            if (pressed & INPUT_DOWN) {
+                if (g_selected + 1 < storage_count()) {
+                    g_selected++;
+                }
+            }
+        }
+        break;
+    case APP_DIFFICULTY:
+        if (pressed & INPUT_CONFIRM) {
+            const SongEntry *song = storage_song(g_playing_song);
+            if (song && g_difficulty_selected >= 0 &&
+                g_difficulty_selected < g_chart_count) {
+                start_song(song, &g_charts[g_difficulty_selected]);
+            }
+        } else if (pressed & INPUT_BACK) {
+            g_state = APP_SONG_LIST;
+        } else {
+            if (pressed & INPUT_UP) {
+                if (g_difficulty_selected > 0) {
+                    g_difficulty_selected--;
+                }
+            }
+            if (pressed & INPUT_DOWN) {
+                if (g_difficulty_selected + 1 < g_chart_count) {
+                    g_difficulty_selected++;
+                }
             }
         }
         break;
@@ -215,7 +263,8 @@ int app_selected(void)
 
 const SongEntry *app_current_song(void)
 {
-    if (g_state != APP_GAMEPLAY && g_state != APP_RESULTS) {
+    if (g_state != APP_DIFFICULTY && g_state != APP_GAMEPLAY &&
+        g_state != APP_RESULTS) {
         return NULL;
     }
     return storage_song(g_playing_song);
@@ -232,9 +281,30 @@ const Gameplay *app_gameplay(void)
     return &g_gameplay;
 }
 
-const Chart *app_chart(void)
+int app_difficulty_selected(void)
 {
-    return &g_chart;
+    return g_difficulty_selected;
+}
+
+int app_chart_count(void)
+{
+    return g_chart_count;
+}
+
+Chart *app_charts(void)
+{
+    return g_charts;
+}
+
+Chart *app_chart(void)
+{
+    if (g_chart_count <= 0) {
+        return NULL;
+    }
+    if (g_difficulty_selected < 0 || g_difficulty_selected >= g_chart_count) {
+        return &g_charts[0];
+    }
+    return &g_charts[g_difficulty_selected];
 }
 
 const float *app_lane_flash(void)

@@ -47,6 +47,11 @@
 #define LIST_BAR_WIDTH 576
 #define LIST_TEXT_X 56
 #define LIST_MAX_CHARS 34
+#define DIFFICULTY_VISIBLE_ROWS 6
+#define DIFFICULTY_ROW_HEIGHT 36
+#define DIFFICULTY_LIST_TOP 108
+#define DIFFICULTY_LIST_BOTTOM 388
+#define DIFFICULTY_SONG_Y 68
 
 #define MESSAGE_MARGIN_X 24
 #define MESSAGE_TITLE_SCALE 3
@@ -449,6 +454,59 @@ void render_song_list(int count, int selected)
         render_text(LIST_TEXT_X, y + 2, 2, COLOR_TEXT, "%s", title);
         if (artist[0] != '\0') {
             render_text(LIST_TEXT_X, y + 20, 2, COLOR_DIM, "%s", artist);
+        }
+    }
+    render_text_centered(FOOTER_Y, 2, COLOR_DIM, "Up/Down: select   Cross: play");
+}
+
+void render_difficulty(const char *title, const Chart *charts, int count,
+                       int selected)
+{
+    int visible = count < DIFFICULTY_VISIBLE_ROWS ? count : DIFFICULTY_VISIBLE_ROWS;
+    int first = 0;
+    int available = DIFFICULTY_LIST_BOTTOM - DIFFICULTY_LIST_TOP;
+    int top;
+    int row;
+    char song_title[LIST_MAX_CHARS + 4];
+    char diff[LIST_MAX_CHARS + 4];
+    char level[16];
+
+    render_text_centered(TITLE_Y, TITLE_SCALE, COLOR_TITLE, "DIFFICULTY");
+    format_truncated(song_title, sizeof(song_title), title ? title : "",
+                     LIST_MAX_CHARS);
+    render_text_centered(DIFFICULTY_SONG_Y, 2, COLOR_TEXT, song_title);
+
+    if (count > DIFFICULTY_VISIBLE_ROWS) {
+        first = selected - (DIFFICULTY_VISIBLE_ROWS - 1);
+        if (first < 0) {
+            first = 0;
+        }
+        if (first > count - DIFFICULTY_VISIBLE_ROWS) {
+            first = count - DIFFICULTY_VISIBLE_ROWS;
+        }
+    }
+    top = DIFFICULTY_LIST_TOP + (available - visible * DIFFICULTY_ROW_HEIGHT) / 2;
+
+    for (row = 0; row < visible; row++) {
+        int index = first + row;
+        const Chart *chart = charts ? &charts[index] : NULL;
+        const char *label = chart && chart->difficulty[0] != '\0'
+                                ? chart->difficulty
+                                : "Normal";
+        int y = top + row * DIFFICULTY_ROW_HEIGHT;
+
+        if (index == selected) {
+            gsKit_prim_sprite(g_gs, (float)LIST_BAR_X, (float)y,
+                              (float)(LIST_BAR_X + LIST_BAR_WIDTH),
+                              (float)(y + DIFFICULTY_ROW_HEIGHT), 0,
+                              to_rgbaq(COLOR_HIGHLIGHT));
+        }
+        format_truncated(diff, sizeof(diff), label, LIST_MAX_CHARS);
+        render_text(LIST_TEXT_X, y + 10, 2, COLOR_TEXT, "%s", diff);
+        if (chart && chart->meter > 0) {
+            snprintf(level, sizeof(level), "Lv %d", chart->meter);
+            render_text_right(LIST_BAR_X + LIST_BAR_WIDTH - 16, y + 10, 2,
+                              COLOR_DIM, level);
         }
     }
     render_text_centered(FOOTER_Y, 2, COLOR_DIM, "Up/Down: select   Cross: play");

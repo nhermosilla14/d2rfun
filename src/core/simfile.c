@@ -390,11 +390,31 @@ static SimError parse_note_data(Chart *out, const char *begin, const char *end)
     return SIM_OK;
 }
 
-static SimError parse_notes_block(Chart *out, const char *begin,
-                                  const char *end, bool *chart_found)
+static int parse_meter(const char *begin, const char *end)
+{
+    char buf[32];
+    char *endp = NULL;
+    long value;
+
+    copy_value(begin, end, buf, sizeof buf);
+    if (buf[0] == '\0') {
+        return 0;
+    }
+    value = strtol(buf, &endp, 10);
+    if (endp == buf || *endp != '\0' || value < 0 || value > 9999) {
+        return 0;
+    }
+    return (int)value;
+}
+
+static SimError parse_notes_block(Chart *out, int max_charts, int *chart_count,
+                                  const char *begin, const char *end)
 {
     const char *colons[5];
     Cursor cur = { begin, end };
+    char type_buf[32];
+    Chart *chart;
+
     for (int i = 0; i < 5; i++) {
         int ch = cursor_next(&cur);
         while (ch >= 0 && ch != ':') {
@@ -406,32 +426,85 @@ static SimError parse_notes_block(Chart *out, const char *begin,
         colons[i] = cur.p - 1;
     }
 
-    if (*chart_found) {
-        return SIM_OK;
-    }
-    char type_buf[32];
     copy_value(begin, colons[0], type_buf, sizeof type_buf);
     if (!str_equals_ci(type_buf, "dance-single")) {
         return SIM_OK;
     }
-    *chart_found = true;
-    return parse_note_data(out, colons[4] + 1, end);
+    if (*chart_count >= max_charts) {
+        return SIM_OK;
+    }
+    chart = &out[*chart_count];
+    copy_value(colons[1] + 1, colons[2], chart->difficulty,
+               sizeof chart->difficulty);
+    chart->meter = parse_meter(colons[2] + 1, colons[3]);
+    SimError err = parse_note_data(chart, colons[4] + 1, end);
+    if (err != SIM_OK) {
+        return err;
+    }
+    (*chart_count)++;
+    return SIM_OK;
 }
 
-SimError sim_parse(const char *text, size_t len, Chart *out)
+static int difficulty_rank(const char *name)
 {
-    if (text == NULL || out == NULL) {
+    if (str_equals_ci(name, "beginner") || str_equals_ci(name, "novice")) {
+        return 0;
+    }
+    if (str_equals_ci(name, "easy") || str_equals_ci(name, "basic")) {
+        return 1;
+    }
+    if (str_equals_ci(name, "medium") || str_equals_ci(name, "another")) {
+        return 2;
+    }
+    if (str_equals_ci(name, "hard") || str_equals_ci(name, "maniac")) {
+        return 3;
+    }
+    if (str_equals_ci(name, "challenge") || str_equals_ci(name, "smaniac") ||
+        str_equals_ci(name, "expert")) {
+        return 4;
+    }
+    if (str_equals_ci(name, "edit")) {
+        return 5;
+    }
+    return 6;
+}
+
+static void sort_charts(Chart *charts, int count)
+{
+    for (int i = 1; i < count; i++) {
+        Chart current = charts[i];
+        int rank = difficulty_rank(current.difficulty);
+        int j = i - 1;
+
+        while (j >= 0 && difficulty_rank(charts[j].difficulty) > rank) {
+            charts[j + 1] = charts[j];
+            j--;
+        }
+        charts[j + 1] = current;
+    }
+}
+
+static SimError parse_song(const char *text, size_t len, Chart *out,
+                           int max_charts, int *out_count)
+{
+    const char *end;
+    const char *p;
+    int count = 0;
+    int index;
+
+    if (out_count != NULL) {
+        *out_count = 0;
+    }
+    if (text == NULL || out == NULL || out_count == NULL || max_charts <= 0) {
         return SIM_ERR_SYNTAX;
     }
     if (len > SIM_MAX_TEXT_SIZE) {
         return SIM_ERR_TOO_LARGE;
     }
-    memset(out, 0, sizeof *out);
+    memset(out, 0, sizeof(Chart) * (size_t)max_charts);
 
-    const char *end = text + len;
-    const char *p = text;
-    bool chart_found = false;
-
+    end = text + len;
+    p = text;
     while (p < end) {
         if (is_space(*p)) {
             p++;
@@ -480,13 +553,14 @@ SimError sim_parse(const char *text, size_t len, Chart *out)
         p = semi + 1;
 
         if (span_equals_ci(name_begin, name_end, "title")) {
-            copy_value(value_begin, value_end, out->title, sizeof out->title);
+            copy_value(value_begin, value_end, out[0].title,
+                       sizeof out[0].title);
         } else if (span_equals_ci(name_begin, name_end, "artist")) {
-            copy_value(value_begin, value_end, out->artist,
-                       sizeof out->artist);
+            copy_value(value_begin, value_end, out[0].artist,
+                       sizeof out[0].artist);
         } else if (span_equals_ci(name_begin, name_end, "music")) {
             const char *base = music_basename(value_begin, value_end);
-            copy_value(base, value_end, out->music, sizeof out->music);
+            copy_value(base, value_end, out[0].music, sizeof out[0].music);
         } else if (span_equals_ci(name_begin, name_end, "offset")) {
             char buf[64];
             float value = 0.0f;
@@ -494,7 +568,7 @@ SimError sim_parse(const char *text, size_t len, Chart *out)
                 !parse_float(buf, &value)) {
                 return SIM_ERR_BAD_VALUE;
             }
-            out->offset = value;
+            out[0].offset = value;
         } else if (span_equals_ci(name_begin, name_end, "bpms")) {
             Cursor seg_cur = { value_begin, value_end };
             char token[64];
@@ -511,7 +585,7 @@ SimError sim_parse(const char *text, size_t len, Chart *out)
                 if (!parse_pair(token, &beat, &bpm)) {
                     return SIM_ERR_BAD_VALUE;
                 }
-                SimError err = add_bpm(out, beat, bpm);
+                SimError err = add_bpm(&out[0], beat, bpm);
                 if (err != SIM_OK) {
                     return err;
                 }
@@ -532,14 +606,14 @@ SimError sim_parse(const char *text, size_t len, Chart *out)
                 if (!parse_pair(token, &beat, &seconds)) {
                     return SIM_ERR_BAD_VALUE;
                 }
-                SimError err = add_stop(out, beat, seconds);
+                SimError err = add_stop(&out[0], beat, seconds);
                 if (err != SIM_OK) {
                     return err;
                 }
             }
         } else if (span_equals_ci(name_begin, name_end, "notes")) {
-            SimError err = parse_notes_block(out, value_begin, value_end,
-                                             &chart_found);
+            SimError err = parse_notes_block(out, max_charts, &count,
+                                             value_begin, value_end);
             if (err != SIM_OK) {
                 return err;
             }
@@ -547,20 +621,61 @@ SimError sim_parse(const char *text, size_t len, Chart *out)
         /* Any other tag is ignored. */
     }
 
-    if (out->music[0] == '\0') {
+    if (out[0].music[0] == '\0') {
         return SIM_ERR_NO_MUSIC;
     }
-    if (!chart_found) {
+    if (count == 0) {
         return SIM_ERR_NO_CHART;
     }
-    if (out->bpm_count == 0) {
+    if (out[0].bpm_count == 0) {
         return SIM_ERR_NO_BPM;
     }
 
-    for (int i = 0; i < out->note_count; i++) {
-        out->notes[i].time = chart_beat_to_time(out, out->notes[i].time);
+    for (index = 1; index < count; index++) {
+        Chart *chart = &out[index];
+
+        memcpy(chart->title, out[0].title, sizeof chart->title);
+        memcpy(chart->artist, out[0].artist, sizeof chart->artist);
+        memcpy(chart->music, out[0].music, sizeof chart->music);
+        chart->offset = out[0].offset;
+        chart->bpm_count = out[0].bpm_count;
+        memcpy(chart->bpms, out[0].bpms, sizeof chart->bpms);
+        chart->stop_count = out[0].stop_count;
+        memcpy(chart->stops, out[0].stops, sizeof chart->stops);
     }
+    for (index = 0; index < count; index++) {
+        Chart *chart = &out[index];
+
+        for (int note = 0; note < chart->note_count; note++) {
+            chart->notes[note].time =
+                chart_beat_to_time(chart, chart->notes[note].time);
+        }
+    }
+    sort_charts(out, count);
+    *out_count = count;
     return SIM_OK;
+}
+
+SimError sim_parse(const char *text, size_t len, Chart *out)
+{
+    int count = 0;
+
+    return parse_song(text, len, out, 1, &count);
+}
+
+SimError sim_parse_charts(const char *text, size_t len, Chart *out,
+                          int max_charts, int *out_count)
+{
+    if (max_charts < 1) {
+        if (out_count != NULL) {
+            *out_count = 0;
+        }
+        return SIM_ERR_SYNTAX;
+    }
+    if (max_charts > SIM_MAX_CHARTS) {
+        max_charts = SIM_MAX_CHARTS;
+    }
+    return parse_song(text, len, out, max_charts, out_count);
 }
 
 float chart_beat_to_time(const Chart *c, float beat)

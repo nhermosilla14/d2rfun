@@ -8,6 +8,7 @@
 
 typedef enum {
     APP_SONG_LIST = 0,
+    APP_DIFFICULTY,
     APP_GAMEPLAY,
     APP_RESULTS,
     APP_MESSAGE
@@ -35,12 +36,17 @@ int app_autoplay(void);
 
 AppState app_state(void);
 int app_selected(void);
+
+/* Difficulty selection state for the song picked on the song list. */
+int app_difficulty_selected(void);
+int app_chart_count(void);
+Chart *app_charts(void);
 const SongEntry *app_current_song(void);
 const char *app_current_title(void);
 
 /* Song data of the gameplay or results session. */
 const Gameplay *app_gameplay(void);
-const Chart *app_chart(void);
+Chart *app_chart(void);
 const float *app_lane_flash(void);
 
 AppMessage app_message(void);

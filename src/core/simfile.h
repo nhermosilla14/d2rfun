@@ -11,6 +11,8 @@
 #define SIM_MAX_BPM_SEGMENTS 128
 #define SIM_MAX_STOPS 64
 #define CHART_MAX_NOTES 4096
+#define SIM_MAX_CHARTS 8
+#define SIM_DIFFICULTY_LEN 32
 #define SIM_LANES 4
 #define SIM_MAX_TEXT_SIZE (512 * 1024)
 
@@ -42,6 +44,8 @@ typedef struct {
     int bpm_count;
     StopSegment stops[SIM_MAX_STOPS];
     int stop_count;
+    char difficulty[SIM_DIFFICULTY_LEN];
+    int meter;
     Note notes[CHART_MAX_NOTES];
     int note_count;
     int skipped_symbols;
@@ -65,6 +69,8 @@ typedef enum {
  * past text + len. On entry *out is cleared. On SIM_OK *out holds the metadata,
  * sorted timing events and tap notes of the first dance-single chart, with each
  * note's time already mapped from its beat. Notes are in ascending beat order.
+ * The chart's difficulty label and integer meter are copied to difficulty and
+ * meter when present in the #NOTES header.
  *
  * On error *out may be partially filled and must not be used.
  *
@@ -90,6 +96,17 @@ typedef enum {
  * Unknown tags are ignored. A note row's '0' is empty and '1' is a tap; any
  * other symbol is skipped and counted in skipped_symbols. */
 SimError sim_parse(const char *text, size_t len, Chart *out);
+
+/* Parses every dance-single chart in text[0..len) into out[0..max_charts-1].
+ * out[0..max_charts-1] is cleared on entry and *out_count is set to 0; on
+ * SIM_OK *out_count holds the number of charts written (1..max_charts) and
+ * each chart has the shared metadata/timing copied, its own difficulty,
+ * meter, notes and converted note times. Charts are ordered by standard
+ * difficulty rank (Beginner, Easy, Medium, Hard, Challenge, Edit; unknown
+ * labels keep file order after known ones); charts beyond max_charts or after
+ * SIM_MAX_CHARTS are ignored. Errors and limits are the same as sim_parse. */
+SimError sim_parse_charts(const char *text, size_t len, Chart *out,
+                          int max_charts, int *out_count);
 
 /* Maps a beat to a song time in seconds.
  *

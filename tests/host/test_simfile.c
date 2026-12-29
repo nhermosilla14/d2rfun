@@ -660,6 +660,169 @@ static void test_text_truncation(void)
     CHECK(strcmp(chart.music, "song.ogg") == 0);
 }
 
+static Chart chart_set[SIM_MAX_CHARTS];
+
+static void test_single_chart_difficulty_and_meter(void)
+{
+    const char *text =
+        "#TITLE:t;#MUSIC:m.ogg;#BPMS:0=120;"
+        "#NOTES:dance-single::Hard:7:0,0,0,0,0:\n1000\n0100\n;";
+    int count = -1;
+
+    CHECK(parse_str(text, &chart) == SIM_OK);
+    CHECK(strcmp(chart.difficulty, "Hard") == 0);
+    CHECK(chart.meter == 7);
+    CHECK(sim_parse_charts(text, strlen(text), chart_set, SIM_MAX_CHARTS,
+                           &count) == SIM_OK);
+    CHECK(count == 1);
+    CHECK(strcmp(chart_set[0].difficulty, "Hard") == 0);
+    CHECK(chart_set[0].meter == 7);
+
+    const char *empty_header =
+        "#TITLE:t;#MUSIC:m.ogg;#BPMS:0=120;"
+        "#NOTES:dance-single::::0,0,0,0,0:\n1000\n;";
+    CHECK(parse_str(empty_header, &chart) == SIM_OK);
+    CHECK(chart.difficulty[0] == '\0');
+    CHECK(chart.meter == 0);
+
+    const char *bad_meter =
+        "#TITLE:t;#MUSIC:m.ogg;#BPMS:0=120;"
+        "#NOTES:dance-single::Easy:abc:0,0,0,0,0:\n1000\n;";
+    CHECK(parse_str(bad_meter, &chart) == SIM_OK);
+    CHECK(strcmp(chart.difficulty, "Easy") == 0);
+    CHECK(chart.meter == 0);
+}
+
+static void test_multiple_charts_ordering_and_metadata(void)
+{
+    const char *text =
+        "#TITLE:Multi Song;\n"
+        "#ARTIST:Multi Artist;\n"
+        "#MUSIC:audio/song.wav;\n"
+        "#OFFSET:0.25;\n"
+        "#BPMS:0=120,4=240;\n"
+        "#STOPS:2=0.5;\n"
+        "#NOTES:\n"
+        "     dance-single:\n"
+        "     :\n"
+        "     Edit:\n"
+        "     15:\n"
+        "     0,0,0,0,0:\n"
+        "0010\n"
+        ";\n"
+        "#NOTES:\n"
+        "     dance-single:\n"
+        "     :\n"
+        "     Hard:\n"
+        "     8:\n"
+        "     0,0,0,0,0:\n"
+        "1111\n"
+        ";\n"
+        "#NOTES:\n"
+        "     pump-single:\n"
+        "     :\n"
+        "     Easy:\n"
+        "     1:\n"
+        "     0,0,0,0,0:\n"
+        "1000\n"
+        ";\n"
+        "#NOTES:\n"
+        "     dance-single:\n"
+        "     :\n"
+        "     Mystery:\n"
+        "     3:\n"
+        "     0,0,0,0,0:\n"
+        "0001\n"
+        ";\n"
+        "#NOTES:\n"
+        "     dance-single:\n"
+        "     :\n"
+        "     Beginner:\n"
+        "     1:\n"
+        "     0,0,0,0,0:\n"
+        "1000\n"
+        "0100\n"
+        ";\n"
+        "#NOTES:\n"
+        "     dance-single:\n"
+        "     :\n"
+        "     Challenge:\n"
+        "     12:\n"
+        "     0,0,0,0,0:\n"
+        "0100\n"
+        ";\n";
+    int count = 0;
+
+    CHECK(sim_parse_charts(text, strlen(text), chart_set, SIM_MAX_CHARTS,
+                           &count) == SIM_OK);
+    CHECK(count == 5);
+    CHECK(strcmp(chart_set[0].difficulty, "Beginner") == 0);
+    CHECK(strcmp(chart_set[1].difficulty, "Hard") == 0);
+    CHECK(strcmp(chart_set[2].difficulty, "Challenge") == 0);
+    CHECK(strcmp(chart_set[3].difficulty, "Edit") == 0);
+    CHECK(strcmp(chart_set[4].difficulty, "Mystery") == 0);
+    CHECK(chart_set[0].meter == 1);
+    CHECK(chart_set[1].meter == 8);
+    CHECK(chart_set[2].meter == 12);
+    CHECK(chart_set[3].meter == 15);
+    CHECK(chart_set[4].meter == 3);
+
+    CHECK(chart_set[0].note_count == 2);
+    CHECK(chart_set[1].note_count == 4);
+    CHECK(chart_set[2].note_count == 1);
+    CHECK(chart_set[3].note_count == 1);
+    CHECK(chart_set[4].note_count == 1);
+    CHECK(chart_set[4].notes[0].lane == 3);
+
+    for (int i = 0; i < count; i++) {
+        CHECK(strcmp(chart_set[i].title, "Multi Song") == 0);
+        CHECK(strcmp(chart_set[i].artist, "Multi Artist") == 0);
+        CHECK(strcmp(chart_set[i].music, "song.wav") == 0);
+        CHECK_NEAR(chart_set[i].offset, 0.25f, 1e-6f);
+        CHECK(chart_set[i].bpm_count == 2);
+        CHECK_NEAR(chart_set[i].bpms[1].bpm, 240.0f, 1e-6f);
+        CHECK(chart_set[i].stop_count == 1);
+        CHECK_NEAR(chart_set[i].stops[0].seconds, 0.5f, 1e-6f);
+    }
+    CHECK_NEAR(chart_set[0].notes[0].time, -0.25f, 1e-5f);
+    CHECK_NEAR(chart_set[0].notes[1].time, 0.75f, 1e-5f);
+    CHECK_NEAR(chart_set[1].notes[0].time, -0.25f, 1e-5f);
+}
+
+static void test_multiple_charts_limit(void)
+{
+    static char text[16384];
+    size_t used = 0;
+    int count = -1;
+
+    used += (size_t)snprintf(text + used, sizeof text - used,
+                             "#TITLE:t;#MUSIC:m.ogg;#BPMS:0=120;");
+    for (int i = 0; i < SIM_MAX_CHARTS + 2; i++) {
+        used += (size_t)snprintf(
+            text + used, sizeof text - used,
+            "#NOTES:dance-single::Hard:%d:0,0,0,0,0:\n1000\n;", i + 1);
+    }
+    CHECK(sim_parse_charts(text, used, chart_set, SIM_MAX_CHARTS, &count) ==
+          SIM_OK);
+    CHECK(count == SIM_MAX_CHARTS);
+    CHECK(chart_set[SIM_MAX_CHARTS - 1].meter == SIM_MAX_CHARTS);
+
+    CHECK(sim_parse_charts(text, used, chart_set, 2, &count) == SIM_OK);
+    CHECK(count == 2);
+    CHECK(chart_set[0].meter == 1);
+    CHECK(chart_set[1].meter == 2);
+
+    CHECK(sim_parse_charts(text, used, chart_set, 0, &count) == SIM_ERR_SYNTAX);
+    CHECK(count == 0);
+    CHECK(sim_parse_charts(NULL, 0, chart_set, SIM_MAX_CHARTS, &count) ==
+          SIM_ERR_SYNTAX);
+    CHECK(count == 0);
+    CHECK(sim_parse_charts(text, used, NULL, SIM_MAX_CHARTS, &count) ==
+          SIM_ERR_SYNTAX);
+    CHECK(sim_parse_charts(text, used, chart_set, SIM_MAX_CHARTS, NULL) ==
+          SIM_ERR_SYNTAX);
+}
+
 int main(void)
 {
     run_test("metadata_and_music_basename", test_metadata_and_music_basename);
@@ -686,6 +849,11 @@ int main(void)
     run_test("event_limits", test_event_limits);
     run_test("text_size_limit", test_text_size_limit);
     run_test("text_truncation", test_text_truncation);
+    run_test("single_chart_difficulty_and_meter",
+             test_single_chart_difficulty_and_meter);
+    run_test("multiple_charts_ordering_and_metadata",
+             test_multiple_charts_ordering_and_metadata);
+    run_test("multiple_charts_limit", test_multiple_charts_limit);
 
     printf("%d tests run, %d failures\n", tests_run, failures);
     return failures == 0 ? 0 : 1;

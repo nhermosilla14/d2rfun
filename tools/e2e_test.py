@@ -25,15 +25,20 @@ PINE_TIMEOUT = 20.0
 DONE_TIMEOUT = 120.0
 POLL_INTERVAL = 0.1
 STOP_TIMEOUT = 5.0
-DEFAULT_SCENARIOS = ("boot", "menu", "empty", "audio", "play")
+DEFAULT_SCENARIOS = ("boot", "menu", "empty", "audio", "play", "difficulty")
 ALPHA_DURATION = 10.0
 BETA_DURATION = 4.0
 FIXTURE_MEASURE = "1000\n0100\n0010\n0001"
 ALPHA_ROWS = ",\n".join([FIXTURE_MEASURE] * 4)
 BETA_ROWS = FIXTURE_MEASURE
+ALPHA_CHARTS = (
+    ("Beginner", 1, ALPHA_ROWS),
+    ("Hard", 8, BETA_ROWS),
+)
+BETA_CHARTS = (("Easy", 2, BETA_ROWS),)
 FIXTURE_SONGS = (
-    ("Alpha", 440.0, ALPHA_DURATION, ALPHA_ROWS),
-    ("Beta", 660.0, BETA_DURATION, BETA_ROWS),
+    ("Alpha", 440.0, ALPHA_DURATION, ALPHA_CHARTS),
+    ("Beta", 660.0, BETA_DURATION, BETA_CHARTS),
 )
 
 REQUIRED_BOOT_MODULES = (
@@ -58,12 +63,13 @@ SONG_TEMPLATE = """#TITLE:{name};
 #BPMS:0.000=120.000;
 #STOPS:;
 #MUSIC:audio.wav;
-#NOTES:
+{charts}"""
+CHART_TEMPLATE = """#NOTES:
      dance-single:
      :
-     :
-     :
-     :
+     {difficulty}:
+     {meter}:
+     0,0,0,0,0:
 {rows}
 ;
 """
@@ -130,11 +136,15 @@ def prepare_songs(scenario_dir, scenario_name):
             shutil.rmtree(path)
     src_root.mkdir(parents=True)
 
-    for name, frequency, duration, rows in FIXTURE_SONGS:
+    for name, frequency, duration, charts in FIXTURE_SONGS:
         song_dir = src_root / name
         song_dir.mkdir()
+        charts_text = "".join(
+            CHART_TEMPLATE.format(difficulty=difficulty, meter=meter, rows=rows)
+            for difficulty, meter, rows in charts
+        )
         (song_dir / f"{name}.sm").write_text(
-            SONG_TEMPLATE.format(name=name, rows=rows), encoding="utf-8"
+            SONG_TEMPLATE.format(name=name, charts=charts_text), encoding="utf-8"
         )
         write_sine_wav(song_dir / "audio.wav", frequency=frequency, duration=duration)
         convert_song(song_dir, staging_root, pack="Test")
@@ -158,6 +168,10 @@ def prepare_audio(scenario_dir):
 
 def prepare_play(scenario_dir):
     return prepare_songs(scenario_dir, "play")
+
+
+def prepare_difficulty(scenario_dir):
+    return prepare_songs(scenario_dir, "difficulty")
 
 
 def prepare_empty(_scenario_dir):
@@ -195,8 +209,8 @@ def check_boot(events, _lines):
 
 def check_menu(events, _lines):
     failures = []
-    if len(events) < 3:
-        failures.append(f"expected at least 3 events, got {len(events)}")
+    if len(events) < 4:
+        failures.append(f"expected at least 4 events, got {len(events)}")
         return failures
     first = events[0]
     if first.get("screen") != "songlist":
@@ -207,6 +221,26 @@ def check_menu(events, _lines):
         failures.append(
             f"event 0: expected titles=Alpha|Beta, got {first.get('titles')!r}"
         )
+    difficulty = next(
+        (
+            event
+            for event in events[1:-1]
+            if event.get("screen") == "difficulty"
+        ),
+        None,
+    )
+    if difficulty is None:
+        failures.append("expected a screen=difficulty event before gameplay")
+    else:
+        if difficulty.get("song") != "Beta":
+            failures.append(
+                f"difficulty event: expected song=Beta, got {difficulty.get('song')!r}"
+            )
+        if difficulty.get("difficulties") != "Easy:2":
+            failures.append(
+                "difficulty event: expected difficulties=Easy:2, got "
+                f"{difficulty.get('difficulties')!r}"
+            )
     gameplay = [
         (index, event)
         for index, event in enumerate(events[1:-1], start=1)
@@ -247,12 +281,28 @@ def check_audio(events, _lines):
                 return index, event
         return None, None
 
+    difficulty_index, difficulty = find(
+        lambda event: event.get("screen") == "difficulty"
+    )
+    if difficulty_index is None:
+        failures.append("expected a screen=difficulty event")
+    elif difficulty.get("song") != "Alpha":
+        failures.append(
+            "difficulty event: expected song=Alpha, got "
+            f"{difficulty.get('song')!r}"
+        )
+
     gameplay_index, gameplay = find(lambda event: event.get("screen") == "gameplay")
     if gameplay_index is None:
         failures.append("expected a screen=gameplay event")
     elif gameplay.get("song") != "Alpha":
         failures.append(
             f"gameplay event: expected song=Alpha, got {gameplay.get('song')!r}"
+        )
+    elif gameplay.get("difficulty") != "Beginner":
+        failures.append(
+            "gameplay event: expected difficulty=Beginner, got "
+            f"{gameplay.get('difficulty')!r}"
         )
 
     started_index, _ = find(lambda event: event.get("audio") == "started")
@@ -312,6 +362,22 @@ def check_play(events, _lines):
             f"event 0: expected titles=Alpha|Beta, got {first.get('titles')!r}"
         )
 
+    difficulty = next(
+        (
+            event
+            for event in events
+            if event.get("screen") == "difficulty"
+        ),
+        None,
+    )
+    if difficulty is None:
+        failures.append("expected a screen=difficulty event")
+    elif difficulty.get("difficulties") != "Beginner:1|Hard:8":
+        failures.append(
+            "difficulty event: expected difficulties=Beginner:1|Hard:8, got "
+            f"{difficulty.get('difficulties')!r}"
+        )
+
     gameplay_index = next(
         (
             index
@@ -326,6 +392,11 @@ def check_play(events, _lines):
         failures.append(
             "gameplay event: expected song=Alpha, got "
             f"{events[gameplay_index].get('song')!r}"
+        )
+    elif events[gameplay_index].get("difficulty") != "Beginner":
+        failures.append(
+            "gameplay event: expected difficulty=Beginner, got "
+            f"{events[gameplay_index].get('difficulty')!r}"
         )
 
     results_index = next(
@@ -374,12 +445,78 @@ def check_play(events, _lines):
     return failures
 
 
+def check_difficulty(events, _lines):
+    failures = []
+    if len(events) != 6:
+        failures.append(f"expected 6 events, got {len(events)}")
+        return failures
+    expected_screens = ["songlist", "difficulty", "songlist", "gameplay",
+                        "results", "songlist"]
+    for index, expected in enumerate(expected_screens):
+        actual = events[index].get("screen")
+        if actual != expected:
+            failures.append(
+                f"event {index}: expected screen={expected}, got {actual!r}"
+            )
+
+    difficulty = events[1]
+    if difficulty.get("song") != "Alpha":
+        failures.append(
+            f"difficulty event: expected song=Alpha, got {difficulty.get('song')!r}"
+        )
+    if difficulty.get("selected") != "0":
+        failures.append(
+            "difficulty event: expected selected=0, got "
+            f"{difficulty.get('selected')!r}"
+        )
+    if difficulty.get("difficulties") != "Beginner:1|Hard:8":
+        failures.append(
+            "difficulty event: expected difficulties=Beginner:1|Hard:8, got "
+            f"{difficulty.get('difficulties')!r}"
+        )
+
+    gameplay = events[3]
+    if gameplay.get("song") != "Alpha":
+        failures.append(
+            f"gameplay event: expected song=Alpha, got {gameplay.get('song')!r}"
+        )
+    if gameplay.get("difficulty") != "Hard":
+        failures.append(
+            "gameplay event: expected difficulty=Hard, got "
+            f"{gameplay.get('difficulty')!r}"
+        )
+    if gameplay.get("meter") != "8":
+        failures.append(
+            f"gameplay event: expected meter=8, got {gameplay.get('meter')!r}"
+        )
+
+    results = events[4]
+    expected = {
+        "song": "Alpha",
+        "score": "4000",
+        "max_combo": "4",
+        "marvelous": "4",
+        "perfect": "0",
+        "great": "0",
+        "good": "0",
+        "boo": "0",
+        "miss": "0",
+    }
+    for key, value in expected.items():
+        if results.get(key) != value:
+            failures.append(
+                f"results event: expected {key}={value}, got {results.get(key)!r}"
+            )
+    return failures
+
+
 SCENARIOS = {
     "boot": {"prepare": prepare_boot, "check": check_boot},
     "menu": {"prepare": prepare_menu, "check": check_menu},
     "empty": {"prepare": prepare_empty, "check": check_empty},
     "audio": {"prepare": prepare_audio, "check": check_audio},
     "play": {"prepare": prepare_play, "check": check_play},
+    "difficulty": {"prepare": prepare_difficulty, "check": check_difficulty},
 }
 
 

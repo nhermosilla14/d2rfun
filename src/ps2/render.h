@@ -26,6 +26,10 @@ void render_text(int x, int y, int scale, u32 color, const char *format, ...);
 /* Song list: header, up to 8 visible rows around the selection, hints. */
 void render_song_list(int count, int selected);
 
+/* Difficulty list for the chosen song: title, song name, difficulty/meter rows. */
+void render_difficulty(const char *title, const Chart *charts, int count,
+                       int selected);
+
 /* Gameplay: lanes, receptors, scrolling notes, HUD, judgement flash. */
 void render_gameplay(const char *title, const Chart *chart, const Gameplay *play,
                      float now, uint32_t held, const float *lane_flash);

@@ -2,7 +2,7 @@
 
 D2R is an open-source dance rhythm game for the PlayStation 2, in the spirit of Dance Dance Revolution. It plays StepMania-format songs loaded from a USB drive and supports USB dance mats as well as regular PS2 controllers and controller-port dance mats. It is built with [PS2SDK](https://github.com/ps2dev/ps2sdk).
 
-> **Status:** early development. The repository builds a PS2 ELF with an embedded IOP boot stack that mounts a USB drive, scans `D2R/SONGS/` for converted songs, and plays them: four-lane arrow gameplay driven by an audio-derived song clock, DDR-style timing judgements, combo and score, and a results screen.
+> **Status:** early development. The repository builds a PS2 ELF with an embedded IOP boot stack that mounts a USB drive, scans `D2R/SONGS/` for converted songs, and lets you pick a song and chart difficulty, and plays the chart: four-lane arrow gameplay driven by an audio-derived song clock, DDR-style timing judgements, combo and score, and a results screen.
 
 ## Prerequisites
 
@@ -38,13 +38,14 @@ the IOP, loads the module stack, waits for the USB drive and scans
 
 With a prepared USB drive holding at least one converted song, the game shows the song list with each song's `#TITLE` (folder name when empty) and `#ARTIST`:
 
-- D-pad Up/Down moves the selection.
-- Cross (or Start) loads the selected song's `.sm` chart, streams its WAV (`#MUSIC`) from the song folder and opens the gameplay screen. Four arrow lanes with direction-shaped arrows (left, down, up, right) scroll notes toward the receptors at the top of the screen, synced to the audio playback position. The song audio (streamed from a 1 MiB read-ahead buffer in `src/ps2/audio.c`) starts a moment after the confirm press.
+- D-pad Up/Down moves the song selection.
+- Cross (or Start) loads the selected song's `.sm` and opens a difficulty screen listing every `dance-single` chart with its difficulty name and level meter (Beginner, Easy, Medium, Hard, Challenge, Edit, sorted in that order; unknown or missing difficulty names appear after them, with missing shown as "Normal"). Up/Down chooses a difficulty, Cross (or Start) starts that chart, and Circle (or Select) returns to the song list. Every song shows this step, even single-chart songs.
+- Confirming a difficulty streams the song's WAV (`#MUSIC`) from the song folder and opens the gameplay screen. Four arrow lanes with direction-shaped arrows (left, down, up, right) scroll that chart's notes toward the receptors at the top of the screen, synced to the audio playback position. The song audio (streamed from a 1 MiB read-ahead buffer in `src/ps2/audio.c`) starts a moment after the difficulty confirm press.
 - Hit each arrow when it reaches its receptor using the d-pad or the face buttons in the same positions: Square = left, Cross = down, Triangle = up, Circle = right. The timing windows are Marvelous (22.5 ms), Perfect (45 ms), Great (90 ms), Good (135 ms), Boo (180 ms) and Miss (past the window). Non-Miss hits build combo and score; Miss breaks the combo. The HUD shows the song title, score, current combo and a judgement flash, and receptors brighten while their lane is held or recently hit.
 - A DragonRise `0079:0011` USB HID dance mat (the common PC/USB dance pad) also works at the same time as the controller: the four foot panels hit the matching lanes, its face buttons mirror the controller bindings, Start confirms (and quits in gameplay) and Select/Back returns (and quits in gameplay). The fifth center panel is not mapped. Holding a panel does not repeat menu moves.
 - Start or Select quits the current song and returns to the song list without showing results.
 - When the song ends (all notes judged and the audio finished), the results screen shows the score, max combo and the count of each judgement. Cross or Circle returns to the song list; starting another song resets all gameplay state.
-- If the `.sm` chart cannot be loaded, a "Song error" message ("Cannot load song chart") shows. If the WAV cannot be opened or is not PCM, 2-channel, 44100 or 48000 Hz, 16-bit audio, an "Audio error" message shows the reason. Cross or Circle returns to the song list from either message.
+- If the `.sm` file cannot be loaded or has no `dance-single` chart, a "Song error" message ("Cannot load song chart") shows. If the WAV cannot be opened or is not PCM, 2-channel, 44100 or 48000 Hz, 16-bit audio, an "Audio error" message shows the reason. Cross or Circle returns to the song list from either message.
 
 Without a USB drive the game shows a "No USB drive" message; with a mounted drive that has no songs it shows "No songs found". Both screens stay responsive.
 
@@ -99,7 +100,7 @@ make test
 
 `make test` builds and runs the C core tests under `tests/host/` with the host `cc` and then runs the Python unittest suite.
 
-- `tests/host/test_simfile.c` covers the simfile parser and beat-to-time mapping: metadata, `#MUSIC` basename, offset sign, BPM segments, stops, row counts, chords, skipped symbols, comments and CRLF, error codes and fixed limits.
+- `tests/host/test_simfile.c` covers the simfile parser and beat-to-time mapping: metadata, `#MUSIC` basename, offset sign, BPM segments, stops, row counts, chords, skipped symbols, comments and CRLF, difficulty/meter headers, multi-chart parsing with copied metadata and difficulty ordering, chart limits, error codes and fixed limits.
 - `tests/host/test_gameplay.c` covers gameplay rules: judgement windows, names and scores, press handling (earliest-note priority, lane isolation, chords, ignored presses), miss marking with `max_out` draining, combo and max combo, the finish predicate, autoplay over a parsed fixture chart and a constructed chart, and reset on `gameplay_init`.
 - `tests/host/test_wav.c` covers the WAV header validator: canonical headers with 44100 and 48000 Hz sample rates, unknown chunks and odd-size padding, `fmt ` after `data`, prefix buffers where the data payload extends past the buffer, unsupported formats and format/truncation errors.
 - `tests/host/test_hidpad.c` covers the USB HID dance mat report decoder: the idle report, the four arrow panels, face and menu buttons, the ignored center panel, the HID hat switch, combined presses and ignored axis/vendor bytes.
@@ -127,17 +128,18 @@ Build and run:
 make && make test-e2e
 ```
 
-`make test-e2e` uses `.venv/bin/python` when it exists. By default it runs five scenarios in order, each with its own FAT32 USB image and `D2R/TEST.TXT` pointing at a scenario in the game:
+`make test-e2e` uses `.venv/bin/python` when it exists. By default it runs six scenarios in order, each with its own FAT32 USB image and `D2R/TEST.TXT` pointing at a scenario in the game:
 
 - `boot`: logs the module load results and USB state to `D2R/RESULT.TXT`; the test asserts every module loaded (including the embedded `hidpad` driver and the readable `d2rpad:state` device), `boot=ok`, `usb=mounted` and `input_hidpad=ready`.
-- `menu`: generates two fixture songs with sine WAVs and converts them with `tools/convert_song.py` into `D2R/SONGS/Test/`: `Alpha` (16 tap notes at 120 BPM over a 10 s WAV) and `Beta` (4 tap notes over a 4 s WAV). The test asserts the song list reports both titles, that an injected Down then Cross opens the gameplay screen for `Beta`, and that an injected Start/Select returns to the song list.
+- `menu`: generates two fixture songs with sine WAVs and converts them with `tools/convert_song.py` into `D2R/SONGS/Test/`: `Alpha` (Beginner 16 tap notes and Hard 4 tap notes at 120 BPM over a 10 s WAV) and `Beta` (Easy 4 tap notes over a 4 s WAV). The test asserts the song list reports both titles, that an injected Down then Cross opens the difficulty screen for `Beta` (`Easy:2`), that confirming it opens the gameplay screen for `Beta` at `Easy`, and that an injected Start/Select returns to the song list.
 - `empty`: uses a USB image without songs and asserts the game logs the `no_songs` message state.
 - `audio`: uses the same fixture songs, opens `Alpha` from the song list and asserts the game reports `audio=started`, an `audio=clock` position of at least 1.0 s and at most the 10 s `Alpha` duration, `audio=stopped` after Start/Select, and a final song list state.
-- `play`: uses the same fixture songs, opens `Alpha` from the song list with autoplay enabled (it presses each note at its ideal time through the normal judgement path) and asserts the event order: song list with `Alpha|Beta`, gameplay for `Alpha`, results with `score=16000`, `max_combo=16`, `marvelous=16` and all other judgement counts 0, and a final song list after Cross.
+- `play`: uses the same fixture songs, opens `Alpha` from the song list with autoplay enabled (it presses each note at its ideal time through the normal judgement path), confirms the default difficulty and asserts the event order: song list with `Alpha|Beta`, difficulty list `Beginner:1|Hard:8`, gameplay for `Alpha` at Beginner (16 notes), results with `score=16000`, `max_combo=16`, `marvelous=16` and all other judgement counts 0, and a final song list after Cross.
+- `difficulty`: uses the same fixture songs, opens `Alpha`, checks the difficulty list `Beginner:1|Hard:8`, injects Back to return to the song list, reopens `Alpha`, selects Hard, confirms and autoplays to results `score=4000`, `max_combo=4`, `marvelous=4`, then returns to the song list.
 
 Extra scenario names can be passed to `python3 tools/e2e_test.py <scenario>`.
 
-Artifacts are kept under `build/e2e/<scenario>/`: `usb.img`, `gamecfg.ini`, `pcsx2.log` and `pcsx2.out` (the `menu`, `audio` and `play` scenarios also keep their generated `src/` and `staging/` fixtures).
+Artifacts are kept under `build/e2e/<scenario>/`: `usb.img`, `gamecfg.ini`, `pcsx2.log` and `pcsx2.out` (the `menu`, `audio`, `play` and `difficulty` scenarios also keep their generated `src/` and `staging/` fixtures).
 
 ## Project layout
 
@@ -149,14 +151,14 @@ src/ps2/boot.c/.h          IOP reset, embedded modules, USB mount wait
 src/ps2/input.c/.h         libpad polling, USB HID mat polling, button bindings and edge detection
 src/iop/hidpad/            custom IOP USB HID dance mat driver (d2rpad:state)
 src/ps2/storage.c/.h       USB song scan (mass:/D2R/SONGS) and song entries
-src/ps2/app.c/.h           Screen state machine: song list, gameplay, results, messages
+src/ps2/app.c/.h           Screen state machine: song list, difficulty list, gameplay, results, messages
 src/ps2/audio.c/.h         audsrv streaming thread and audio-derived song clock
-src/ps2/render.c/.h        gsKit init, font/arrow textures, song list/gameplay/results/message screens
+src/ps2/render.c/.h        gsKit init, font/arrow textures, song list/difficulty/gameplay/results/message screens
 src/ps2/font8x8.h          Public-domain 8x8 bitmap font data
 src/ps2/testmode.c/.h      TEST.TXT scenario runner, input injection and RESULT.TXT writer
 src/core/input.h           Semantic input bits shared by app and test mode
 src/core/hidpad.c/.h       DragonRise 0079:0011 HID report decoder and panel mapping
-src/core/simfile.c/.h      StepMania .sm parser, chart model and beat-to-time mapping
+src/core/simfile.c/.h      StepMania .sm parser, multi-chart model and beat-to-time mapping
 src/core/gameplay.c/.h     Judgement windows, scoring, combo, session end and autoplay rules
 src/core/wav.c/.h          Portable WAV header validator
 tools/convert_song.py      StepMania song folder converter

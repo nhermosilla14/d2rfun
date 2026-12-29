@@ -18,6 +18,10 @@ static void render_app(void)
     case APP_SONG_LIST:
         render_song_list(storage_count(), app_selected());
         break;
+    case APP_DIFFICULTY:
+        render_difficulty(app_current_title(), app_charts(), app_chart_count(),
+                          app_difficulty_selected());
+        break;
     case APP_GAMEPLAY:
         render_gameplay(app_current_title(), app_chart(), app_gameplay(),
                         audio_song_time(), input_state(), app_lane_flash());
