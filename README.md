@@ -214,8 +214,8 @@ src/ps2/main.c             Entry point and frame loop
 src/ps2/boot.c/.h          IOP reset, embedded modules (USB/BDM, SIO2/MMCE, HID), media detection
 src/ps2/input.c/.h         libpad polling, USB HID mat polling, button bindings and edge detection
 src/iop/hidpad/            custom IOP USB HID dance mat driver (d2rpad:state)
-src/ps2/storage.c/.h       USB/MMCE song scan (mass:, mmce0:, mmce1:) and combined entries
-src/ps2/app.c/.h           Screen state machine: song list, difficulty list, gameplay, results, messages
+src/ps2/storage.c/.h       USB/MMCE song scan (mass:, mmce0:, mmce1:) and pack grouping/filtering
+src/ps2/app.c/.h           Screen state machine: pack browser, song list, difficulty list, gameplay, results, messages
 src/ps2/audio.c/.h         audsrv streaming threads, resampling/prebuffer and audio-derived song clock
 src/ps2/audiodecode.c/.h   MP3 (libmad), OGG Vorbis and WAV streaming decoders
 src/ps2/render.c/.h        gsKit init, tiled backgrounds, arrows and all game screens
@@ -241,7 +241,7 @@ tools/e2e_test.py          PCSX2 end-to-end test runner
 tests/host/test_simfile.c  Host tests for the simfile parser and timing
 tests/host/test_gameplay.c Host tests for judgement, scoring and session rules
 tests/host/test_hidpad.c   Host tests for the USB HID dance mat report decoder
-tests/host/test_storage.c  Host tests for USB/MMCE root scanning and ordering
+tests/host/test_storage.c  Host tests for USB/MMCE root scanning, ordering and pack filters
 tests/host/test_resample.c Host tests for the streaming PCM resampler
 tests/host/test_wav.c      Host tests for the WAV header validator
 tests/test_convert_song.py Tests for the song converter
@@ -256,3 +256,13 @@ The bundled Montserrat Black Italic font (`assets/fonts/Montserrat-BlackItalic.t
 licensed separately under the [SIL Open Font License, Version 1.1](assets/fonts/OFL.txt)
 (Copyright 2024 The Montserrat.Git Project Authors) and is not covered by the MIT License.
 Third-party libraries linked at build time keep their own licenses.
+
+## Trademarks
+
+Dance Dance Revolution is a registered trademark of Konami Digital Entertainment Co., Ltd.
+D2R is an unofficial, fan-made project and is not affiliated with, authorized by, endorsed
+by, or sponsored by Konami. References to Dance Dance Revolution are used for
+identification and reference purposes only.
+
+PlayStation is a registered trademark of Sony Interactive Entertainment Inc. All other
+trademarks and trade names are the property of their respective owners.
