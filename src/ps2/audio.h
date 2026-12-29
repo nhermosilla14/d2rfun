@@ -28,10 +28,12 @@ int audio_is_finished(void);
 /* True when the current (or last) session failed to open/validate/stream. */
 int audio_has_error(void);
 
-/* Audio-derived song position in seconds. While audio is flowing the feeder's
- * published playback position is advanced with the EE timer; while starved,
- * paused or finished the published position is returned unchanged. Returns 0
- * when no session is active. May be slightly negative right after start. */
+/* Audio-derived song position in seconds: data actually consumed by audsrv
+ * minus the initial half-ring of silence and AUDIO_LATENCY_SEC. While audio is
+ * flowing the feeder's published position is advanced with the EE timer; while
+ * starved, paused or finished the published position is held. The returned
+ * value is monotonic within a session (never runs backwards) and may be
+ * slightly negative right after start. Returns 0 when no session is active. */
 float audio_song_time(void);
 
 /* Length of the active song's PCM payload in seconds; 0 when inactive. */

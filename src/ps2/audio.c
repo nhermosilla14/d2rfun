@@ -9,14 +9,17 @@
 #include "core/wav.h"
 #include "ps2/audio.h"
 
-/* Compensates for audio consumed from the audsrv ring but still sitting in
- * the SPU2 DMA buffers; calibrated on the target hardware. */
-#define AUDIO_LATENCY_SEC 0.0f
+/* Compensates for the audio already rendered into the SPU2 block buffers
+ * (one block playing plus one queued, about 10.7 ms at 48 kHz). The initial
+ * half-ring of silence is removed separately with start_bias. Tune on
+ * hardware if notes feel early or late. */
+#define AUDIO_LATENCY_SEC 0.0107f
 
 #define AUDIO_HEADER_PREFIX_SIZE 4096
 #define AUDIO_RING_BYTES (1024 * 1024)
 #define AUDIO_READ_CHUNK 32768
 #define AUDIO_FEED_CHUNK 4096
+#define AUDIO_RING_GUARD_BYTES 4
 #define AUDIO_THREAD_STACK_SIZE (32 * 1024)
 /* Lower number = higher priority on the EE. The render loop runs at priority
  * 16 (it busy-waits on GS/DMA registers, so it must never be the highest
@@ -60,6 +63,7 @@ static volatile uint32_t g_clock_seq;
 static volatile float g_clock_seconds;
 static volatile uint32_t g_clock_us;
 static volatile int g_clock_running;
+static float g_last_time;
 
 static char g_path[AUDIO_PATH_LEN];
 static FILE *g_file;
@@ -211,7 +215,12 @@ static void feeder_thread(void *arg)
     uint32_t rate;
     float bytes_per_second;
     uint32_t written = 0;
+    int last_published = -2000000000;
+    int last_running = -1;
     int queued;
+    int draining = 0;
+    float drain_from = 0.0f;
+    uint32_t drain_start_us = 0;
 
     (void)arg;
     while (!g_header_ready && !g_failed && !g_stop) {
@@ -241,7 +250,8 @@ static void feeder_thread(void *arg)
         int space;
         int did_work = 0;
         int now_queued;
-        int played;
+        int consumed;
+        int data_played;
 
         if (g_stop) {
             break;
@@ -252,30 +262,43 @@ static void feeder_thread(void *arg)
         available_data = head - tail;
 
         if (available_data > 0) {
+            uint32_t chunk = available_data;
+            uint32_t pos;
+
+            if (chunk > AUDIO_FEED_CHUNK) {
+                chunk = AUDIO_FEED_CHUNK;
+            }
+            pos = tail % (uint32_t)AUDIO_RING_BYTES;
+            if (pos + chunk > (uint32_t)AUDIO_RING_BYTES) {
+                chunk = (uint32_t)AUDIO_RING_BYTES - pos;
+            }
             space = audsrv_available();
             if (space > 0) {
-                uint32_t chunk = available_data;
-                uint32_t pos;
-
-                if (chunk > AUDIO_FEED_CHUNK) {
-                    chunk = AUDIO_FEED_CHUNK;
-                }
-                if ((int)chunk > space) {
+                if ((uint32_t)space < chunk) {
                     chunk = (uint32_t)space;
                 }
-                pos = tail % (uint32_t)AUDIO_RING_BYTES;
-                if (pos + chunk > (uint32_t)AUDIO_RING_BYTES) {
-                    chunk = (uint32_t)AUDIO_RING_BYTES - pos;
+                /* audsrv's queued/available counters cannot tell a full ring
+                 * from an empty one when writepos == readpos; keep a few bytes
+                 * of headroom so the feeder never fills the ring exactly (that
+                 * makes the reported queue jump by a whole ring). */
+                if (chunk == (uint32_t)space) {
+                    if (chunk > AUDIO_RING_GUARD_BYTES) {
+                        chunk -= AUDIO_RING_GUARD_BYTES;
+                    } else {
+                        chunk = 0;
+                    }
                 }
-                if (audsrv_play_audio(g_ring + pos, (int)chunk) < 0) {
-                    set_audsrv_error("audio play failed");
-                    g_failed = 1;
-                    break;
+                if (chunk > 0) {
+                    if (audsrv_play_audio(g_ring + pos, (int)chunk) < 0) {
+                        set_audsrv_error("audio play failed");
+                        g_failed = 1;
+                        break;
+                    }
+                    g_ring_tail = tail + chunk;
+                    written += chunk;
+                    did_work = 1;
+                    g_paused = 0;
                 }
-                g_ring_tail = tail + chunk;
-                written += chunk;
-                did_work = 1;
-                g_paused = 0;
             }
         }
 
@@ -285,33 +308,65 @@ static void feeder_thread(void *arg)
             g_failed = 1;
             break;
         }
-        played = (int)written - now_queued + (int)g_start_bias;
-        if (played < 0) {
-            played = 0;
+        /* Bytes taken from audsrv's ring, including the initial half-ring of
+         * silence; subtracting the bias gives the song position. */
+        consumed = (int)written - now_queued + (int)g_start_bias;
+        if (consumed < 0) {
+            consumed = 0;
         }
+        data_played = consumed - (int)g_start_bias;
 
         if (available_data == 0 && !g_reader_done && !g_paused &&
             now_queued <= AUDIO_STARVE_QUEUED_BYTES) {
-            /* The reader fell behind: mute audsrv instead of letting it
-             * recycle stale ring bytes until data arrives again. */
             audsrv_stop_audio();
             g_paused = 1;
-            publish_clock((float)played / bytes_per_second, 0);
-        } else if (did_work || !g_paused) {
-            publish_clock((float)played / bytes_per_second,
-                          g_paused ? 0 : 1);
         }
 
-        if (g_reader_done && available_data == 0 &&
-            written >= g_data_bytes) {
-            /* Everything is queued; wait for audsrv to drain it. */
-            if (played >= (int)g_data_bytes) {
-                publish_clock((float)g_data_bytes / bytes_per_second, 0);
+        /* Publish only when the measurement or the run state changes, so the
+         * playback clock extrapolates smoothly between real updates. */
+        if (data_played != last_published || g_paused != last_running) {
+            float seconds = (float)data_played / bytes_per_second -
+                            AUDIO_LATENCY_SEC;
+
+            publish_clock(seconds, g_paused ? 0 : 1);
+            last_published = data_played;
+            last_running = g_paused;
+        }
+
+        if (g_reader_done && available_data == 0 && written >= g_data_bytes) {
+            /* Everything is queued in audsrv. Its ring counters become cyclic
+             * once the consumer passes the producer at end of stream, so stop
+             * reading them and run out the remaining buffered audio on the EE
+             * timer instead. */
+            draining = 1;
+            drain_from = (float)data_played / bytes_per_second -
+                         AUDIO_LATENCY_SEC;
+            drain_start_us = ee_time_us();
+            break;
+        }
+        if (!did_work) {
+            DelayThread(AUDIO_IDLE_SLEEP_US);
+        }
+    }
+
+    if (draining && !g_failed && !g_stop) {
+        float duration = (float)g_data_bytes / bytes_per_second;
+
+        for (;;) {
+            uint32_t elapsed;
+            float seconds;
+
+            if (g_stop) {
+                break;
+            }
+            elapsed = ee_time_us() - drain_start_us;
+            seconds = drain_from + (float)elapsed / 1000000.0f;
+            if (seconds >= duration) {
+                publish_clock(duration, 0);
                 g_finished = 1;
                 break;
             }
-        }
-        if (!did_work) {
+            publish_clock(seconds, 1);
             DelayThread(AUDIO_IDLE_SLEEP_US);
         }
     }
@@ -425,6 +480,7 @@ int audio_start(const char *wav_path)
     g_clock_seconds = 0.0f;
     g_clock_us = 0;
     g_clock_running = 0;
+    g_last_time = -1.0f;
     g_file = NULL;
     g_started = 1;
 
@@ -460,6 +516,7 @@ void audio_stop(void)
     g_finished = 0;
     g_paused = 0;
     g_stop = 0;
+    g_last_time = 0.0f;
 }
 
 int audio_is_active(void)
@@ -480,6 +537,7 @@ int audio_has_error(void)
 float audio_song_time(void)
 {
     float base;
+    float value;
     uint32_t us;
     int running;
     uint32_t elapsed;
@@ -488,14 +546,22 @@ float audio_song_time(void)
         return 0.0f;
     }
     snapshot_clock(&base, &us, &running);
-    if (!running) {
-        return base;
+    value = base;
+    if (running) {
+        elapsed = ee_time_us() - us;
+        if (elapsed > AUDIO_EXTRAPOLATE_MAX_US) {
+            elapsed = AUDIO_EXTRAPOLATE_MAX_US;
+        }
+        value = base + (float)elapsed / 1000000.0f;
     }
-    elapsed = ee_time_us() - us;
-    if (elapsed > AUDIO_EXTRAPOLATE_MAX_US) {
-        elapsed = AUDIO_EXTRAPOLATE_MAX_US;
+    /* The clock must never run backwards between frames (notes would jump
+     * back); hold the highest value reached during this session. */
+    if (value < g_last_time) {
+        value = g_last_time;
+    } else {
+        g_last_time = value;
     }
-    return base + (float)elapsed / 1000000.0f;
+    return value;
 }
 
 float audio_duration(void)
