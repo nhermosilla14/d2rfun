@@ -312,10 +312,8 @@ static void draw_background(int bg)
     }
 }
 
-void render_init(void)
+void render_init_display(void)
 {
-    int index;
-
     g_gs = gsKit_init_global();
     g_gs->Mode = GS_MODE_NTSC;
     g_gs->Interlace = GS_INTERLACED;
@@ -332,6 +330,11 @@ void render_init(void)
     gsKit_mode_switch(g_gs, GS_ONESHOT);
     gsKit_set_primalpha(g_gs, GS_SETREG_ALPHA(0, 1, 0, 1, 0), 0);
     gsKit_set_clamp(g_gs, GS_CMODE_CLAMP);
+}
+
+void render_init_assets(void)
+{
+    int index;
 
     for (index = 0; index < ASSET_TILE_COUNT * 2; index++) {
         GSTEXTURE *tex =
@@ -381,6 +384,56 @@ void render_init(void)
         }
         ps2_texture_upload_batch(items, count);
     }
+}
+
+void render_init(void)
+{
+    render_init_display();
+    render_init_assets();
+}
+
+void render_splash_screen(void)
+{
+    static const unsigned char glyph_d[7] = {
+        0x1e, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1e
+    };
+    static const unsigned char glyph_2[7] = {
+        0x0e, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1f
+    };
+    static const unsigned char glyph_r[7] = {
+        0x1e, 0x11, 0x11, 0x1e, 0x14, 0x12, 0x11
+    };
+    const unsigned char *glyphs[3] = {glyph_d, glyph_2, glyph_r};
+    const float cell = 14.0f;
+    const float start_x = 201.0f;
+    const float start_y = 150.0f;
+    int letter;
+    int row;
+    int col;
+
+    draw_solid(0.0f, 0.0f, (float)RENDER_WIDTH, (float)RENDER_HEIGHT,
+               COLOR_BACKGROUND);
+    draw_solid(0.0f, 0.0f, (float)RENDER_WIDTH, 54.0f, RENDER_RGB(28, 12, 68));
+    draw_solid(0.0f, 394.0f, (float)RENDER_WIDTH, (float)RENDER_HEIGHT,
+               RENDER_RGB(28, 12, 68));
+    draw_solid(60.0f, 44.0f, 580.0f, 50.0f, COLOR_YELLOW);
+    for (letter = 0; letter < 3; letter++) {
+        float origin_x = start_x + (float)letter * (cell * 6.0f);
+
+        for (row = 0; row < 7; row++) {
+            for (col = 0; col < 5; col++) {
+                if ((glyphs[letter][row] & (0x10u >> col)) != 0) {
+                    float x0 = origin_x + (float)col * cell;
+                    float y0 = start_y + (float)row * cell;
+
+                    draw_solid(x0, y0, x0 + cell - 2.0f, y0 + cell - 2.0f,
+                               COLOR_YELLOW);
+                }
+            }
+        }
+    }
+    draw_solid(170.0f, 278.0f, 470.0f, 286.0f, COLOR_PLAQUE_EDGE);
+    draw_solid(204.0f, 292.0f, 436.0f, 296.0f, RENDER_RGB(80, 140, 255));
 }
 
 void render_begin(void)

@@ -47,9 +47,17 @@ static void render_app(void)
 int main(void)
 {
     ChangeThreadPriority(GetThreadId(), MAIN_THREAD_PRIORITY);
+
+    /* Bring the display up before slow IOP/module/storage probing so the TV
+     * locks onto a picture instead of showing its no-signal pattern. */
+    render_init_display();
+    render_begin();
+    render_splash_screen();
+    render_end();
+
     ps2_boot();
     audio_init();
-    render_init();
+    render_init_assets();
     input_init();
     app_init();
     testmode_init();

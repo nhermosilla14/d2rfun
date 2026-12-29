@@ -16,6 +16,9 @@
     ((u32)(r) | ((u32)(g) << 8) | ((u32)(b) << 16) | ((u32)0x80 << 24))
 
 void render_init(void);
+void render_init_display(void);
+void render_init_assets(void);
+void render_splash_screen(void);
 void render_begin(void);
 void render_end(void);
 
