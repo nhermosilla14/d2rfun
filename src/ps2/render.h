@@ -9,9 +9,11 @@
 #define RENDER_WIDTH 640
 #define RENDER_HEIGHT 448
 
-/* Color as 0xAABBGGRR (matches the GS RGBAQ register layout). */
+/* Color as 0xAABBGGRR (matches the GS RGBAQ register layout). Alpha is the GS
+ * 7-bit scale: 0x80 is fully opaque. 0xFF would over-blend (>1.0), making the
+ * framebuffer clear oscillate and leaving ghost trails on real hardware. */
 #define RENDER_RGB(r, g, b) \
-    ((u32)(r) | ((u32)(g) << 8) | ((u32)(b) << 16) | ((u32)0xFF << 24))
+    ((u32)(r) | ((u32)(g) << 8) | ((u32)(b) << 16) | ((u32)0x80 << 24))
 
 void render_init(void);
 void render_begin(void);

@@ -102,6 +102,11 @@ static GSTEXTURE g_arrow_tex[SIM_LANES];
 static u32 g_font_pixels[FONT_ATLAS_WIDTH * FONT_ATLAS_HEIGHT] __attribute__((aligned(64)));
 static u32 g_arrow_pixels[SIM_LANES][ARROW_SIZE * ARROW_SIZE] __attribute__((aligned(64)));
 
+/* Opaque texel: white RGB (modulated down by tint_rgbaq) with alpha 0x80, the
+ * GS full-opacity value. Opaque texels and vertex alpha 0x80 then modulate to
+ * alpha 0x80, so drawn pixels replace the framebuffer instead of over-blending. */
+#define TEXEL_OPAQUE_WHITE 0x80FFFFFFu
+
 static u64 to_rgbaq(u32 color)
 {
     return GS_SETREG_RGBAQ(color & 0xFF, (color >> 8) & 0xFF, (color >> 16) & 0xFF,
@@ -132,7 +137,7 @@ static void build_font_atlas(void)
             for (col = 0; col < GLYPH_SIZE; col++) {
                 if (bits & (1u << col)) {
                     g_font_pixels[(cell_y + row) * FONT_ATLAS_WIDTH + cell_x + col] =
-                        0xFFFFFFFFu;
+                        TEXEL_OPAQUE_WHITE;
                 }
             }
         }
@@ -178,7 +183,7 @@ static void build_arrow_textures(void)
                 inside = 1;
             }
             if (inside) {
-                up[y * ARROW_SIZE + x] = 0xFFFFFFFFu;
+                up[y * ARROW_SIZE + x] = TEXEL_OPAQUE_WHITE;
             }
         }
     }
