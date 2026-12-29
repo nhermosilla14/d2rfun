@@ -206,6 +206,7 @@ tests are not part of the GitHub workflow and are still run locally with `make t
 ## Project layout
 
 ```
+LICENSE                    MIT license for the D2R core
 Makefile                   PS2SDK build rules and host/e2e test targets
 .github/workflows/ci.yml   GitHub Actions build/test and tag-driven ELF release workflow
 requirements-dev.txt       Python packages for the PCSX2 e2e tests
@@ -248,4 +249,10 @@ tests/test_convert_song.py Tests for the song converter
 
 ## License
 
-Not chosen yet.
+The D2R core (source code and original project assets) is released under the
+[MIT License](LICENSE); see `LICENSE` for the full text.
+
+The bundled Montserrat Black Italic font (`assets/fonts/Montserrat-BlackItalic.ttf`) is
+licensed separately under the [SIL Open Font License, Version 1.1](assets/fonts/OFL.txt)
+(Copyright 2024 The Montserrat.Git Project Authors) and is not covered by the MIT License.
+Third-party libraries linked at build time keep their own licenses.
