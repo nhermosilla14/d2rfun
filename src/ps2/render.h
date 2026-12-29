@@ -28,9 +28,12 @@ void render_end(void);
  * advance to the next line at x. Used for the test-mode indicator. */
 void render_text(int x, int y, int scale, u32 color, const char *format, ...);
 
-/* Song list: menu background logo, up to 5 visible rows around the selection,
- * footer hints. */
-void render_song_list(int count, int selected);
+/* Pack browser: plaque, "All songs" + pack rows with song counts, footer hints. */
+void render_pack_list(int selected);
+
+/* Song list: pack plaque, up to 5 visible rows around the selection, footer
+ * hints. */
+void render_song_list(int count, int selected, const char *pack_title);
 
 /* Difficulty list for the chosen song: plaque, song name, up to 5 visible
  * difficulty/meter rows, footer hints. */

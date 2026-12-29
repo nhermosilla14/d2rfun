@@ -15,8 +15,12 @@
 static void render_app(void)
 {
     switch (app_state()) {
+    case APP_PACKS:
+        render_pack_list(app_pack_selected());
+        break;
     case APP_SONG_LIST:
-        render_song_list(storage_count(), app_selected());
+        render_song_list(storage_count(), app_selected(),
+                         app_current_pack_title());
         break;
     case APP_DIFFICULTY:
         render_difficulty(app_current_title(), app_charts(), app_chart_count(),

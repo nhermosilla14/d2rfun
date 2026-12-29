@@ -214,6 +214,32 @@ static void test_combined_root_scan(void)
     CHECK(storage_song(-1) == NULL);
     CHECK(storage_song(4) == NULL);
 
+    CHECK(storage_total_count() == 4);
+    CHECK(storage_pack_count() == 2);
+    CHECK(storage_selected_pack() == -1);
+    CHECK(strcmp(storage_pack_name(0), "PackA") == 0);
+    CHECK(strcmp(storage_pack_name(1), "PackB") == 0);
+    CHECK(storage_pack_song_count(0) == 2);
+    CHECK(storage_pack_song_count(1) == 2);
+    CHECK(storage_pack_name(-1) == NULL);
+    CHECK(storage_pack_name(2) == NULL);
+    CHECK(storage_pack_song_count(2) == 0);
+    CHECK(storage_select_pack(1));
+    CHECK(storage_selected_pack() == 1);
+    CHECK(storage_count() == 2);
+    CHECK(storage_song(0) != NULL && strcmp(storage_song(0)->title, "Alpha") == 0);
+    CHECK(storage_song(1) != NULL && strcmp(storage_song(1)->title, "Gamma") == 0);
+    CHECK(storage_song(2) == NULL);
+    CHECK(storage_select_pack(0));
+    CHECK(storage_count() == 2);
+    CHECK(storage_song(0) != NULL && strcmp(storage_song(0)->title, "Beta") == 0);
+    CHECK(storage_song(1) != NULL && strcmp(storage_song(1)->title, "delta") == 0);
+    CHECK(!storage_select_pack(2));
+    CHECK(storage_selected_pack() == 0);
+    CHECK(!storage_select_pack(-2));
+    CHECK(storage_select_pack(-1));
+    CHECK(storage_count() == 4);
+
     storage_scan_roots(roots, 0);
     CHECK(storage_count() == 0);
     storage_scan_roots(NULL, 3);

@@ -74,7 +74,17 @@ enum test_phase {
     PHASE_PAUSE_WAIT_PAUSED_3,
     PHASE_PAUSE_DOWN_A_DELAY,
     PHASE_PAUSE_DOWN_B_DELAY,
-    PHASE_PAUSE_WAIT_LIST_AFTER
+    PHASE_PAUSE_WAIT_LIST_AFTER,
+    PHASE_PACKS_WAIT_INITIAL,
+    PHASE_PACKS_WAIT_ALL_LIST,
+    PHASE_PACKS_WAIT_BACK,
+    PHASE_PACKS_WAIT_DOWN_A,
+    PHASE_PACKS_WAIT_PACK_A_SELECTED,
+    PHASE_PACKS_WAIT_PACK_A_LIST,
+    PHASE_PACKS_WAIT_BACK_B,
+    PHASE_PACKS_WAIT_DOWN_B,
+    PHASE_PACKS_WAIT_PACK_B_SELECTED,
+    PHASE_PACKS_WAIT_PACK_B_LIST
 };
 
 static int g_state = TEST_STATE_OFF;
@@ -84,6 +94,7 @@ static uint32_t g_inject;
 static int g_phase;
 static int g_wait;
 static int g_frames;
+static int g_auto_pack_entered;
 
 static int append_event(char *buffer, size_t capacity, int length, const char *format, ...)
 {
@@ -213,12 +224,51 @@ static void queue_press(uint32_t bits)
     g_inject = bits;
 }
 
+static void make_event_token(char *dst, size_t size, const char *src)
+{
+    size_t i = 0;
+
+    if (size == 0) {
+        return;
+    }
+    if (!src) {
+        src = "";
+    }
+    while (i + 1 < size && src[i] != '\0') {
+        dst[i] = src[i] == ' ' ? '_' : src[i];
+        i++;
+    }
+    dst[i] = '\0';
+}
+
+static void log_packs(void)
+{
+    int count = storage_pack_count() + 1;
+    int index;
+    char token[STORAGE_PACK_NAME_LEN];
+
+    add_event("screen=packs count=%d selected=%d names=", count,
+              app_pack_selected());
+    for (index = 0; index < count; index++) {
+        const char *name = index == 0 ? "All songs"
+                                      : storage_pack_name(index - 1);
+
+        make_event_token(token, sizeof(token), name);
+        add_event("%s%s", index == 0 ? "" : "|", token);
+    }
+    add_event("\n");
+}
+
 static void log_song_list(void)
 {
     int count = storage_count();
     int index;
 
-    add_event("screen=songlist songs=%d titles=", count);
+    char pack_token[STORAGE_PACK_NAME_LEN];
+
+    make_event_token(pack_token, sizeof(pack_token),
+                     app_current_pack_title());
+    add_event("screen=songlist pack=%s songs=%d titles=", pack_token, count);
     for (index = 0; index < count; index++) {
         const SongEntry *song = storage_song(index);
         if (!song) {
@@ -710,6 +760,70 @@ static void step_library(void)
     }
 }
 
+static void step_packs(void)
+{
+    switch (g_phase) {
+    case PHASE_PACKS_WAIT_INITIAL:
+        if (app_state() == APP_MESSAGE) {
+            add_event("screen=message reason=%s\n", app_message_reason());
+            finish_test();
+        } else if (app_state() == APP_PACKS) {
+            log_packs();
+            queue_press(INPUT_CONFIRM);
+            g_phase = PHASE_PACKS_WAIT_ALL_LIST;
+        }
+        break;
+    case PHASE_PACKS_WAIT_ALL_LIST:
+        if (app_state() == APP_SONG_LIST) {
+            log_song_list();
+            queue_press(INPUT_BACK);
+            g_phase = PHASE_PACKS_WAIT_BACK;
+        }
+        break;
+    case PHASE_PACKS_WAIT_BACK:
+        if (app_state() == APP_PACKS) {
+            log_packs();
+            queue_press(INPUT_DOWN);
+            g_phase = PHASE_PACKS_WAIT_DOWN_A;
+        }
+        break;
+    case PHASE_PACKS_WAIT_DOWN_A:
+        if (app_pack_selected() == 1) {
+            queue_press(INPUT_CONFIRM);
+            g_phase = PHASE_PACKS_WAIT_PACK_A_SELECTED;
+        }
+        break;
+    case PHASE_PACKS_WAIT_PACK_A_SELECTED:
+        if (app_state() == APP_SONG_LIST) {
+            log_song_list();
+            queue_press(INPUT_BACK);
+            g_phase = PHASE_PACKS_WAIT_BACK_B;
+        }
+        break;
+    case PHASE_PACKS_WAIT_BACK_B:
+        if (app_state() == APP_PACKS) {
+            log_packs();
+            queue_press(INPUT_DOWN);
+            g_phase = PHASE_PACKS_WAIT_DOWN_B;
+        }
+        break;
+    case PHASE_PACKS_WAIT_DOWN_B:
+        if (app_pack_selected() == 2) {
+            queue_press(INPUT_CONFIRM);
+            g_phase = PHASE_PACKS_WAIT_PACK_B_SELECTED;
+        }
+        break;
+    case PHASE_PACKS_WAIT_PACK_B_SELECTED:
+        if (app_state() == APP_SONG_LIST) {
+            log_song_list();
+            finish_test();
+        }
+        break;
+    default:
+        break;
+    }
+}
+
 static void start_scenario(void)
 {
     g_events[0] = '\0';
@@ -717,6 +831,7 @@ static void start_scenario(void)
     g_phase = 0;
     g_wait = 0;
     g_frames = 0;
+    g_auto_pack_entered = 0;
 
     if (strcmp(g_scenario, "boot") == 0) {
         build_boot_events();
@@ -725,7 +840,8 @@ static void start_scenario(void)
                strcmp(g_scenario, "audio") == 0 || strcmp(g_scenario, "play") == 0 ||
                strcmp(g_scenario, "difficulty") == 0 ||
                strcmp(g_scenario, "pause") == 0 ||
-               strcmp(g_scenario, "library") == 0) {
+               strcmp(g_scenario, "library") == 0 ||
+               strcmp(g_scenario, "packs") == 0) {
         if (strcmp(g_scenario, "audio") == 0) {
             g_phase = PHASE_AUDIO_WAIT_LIST;
         } else if (strcmp(g_scenario, "play") == 0) {
@@ -734,6 +850,8 @@ static void start_scenario(void)
             g_phase = PHASE_DIFF_WAIT_LIST;
         } else if (strcmp(g_scenario, "pause") == 0) {
             g_phase = PHASE_PAUSE_WAIT_LIST;
+        } else if (strcmp(g_scenario, "packs") == 0) {
+            g_phase = PHASE_PACKS_WAIT_INITIAL;
         }
         g_state = TEST_STATE_RUNNING;
     } else {
@@ -752,6 +870,7 @@ void testmode_init(void)
     g_phase = 0;
     g_wait = 0;
     g_frames = 0;
+    g_auto_pack_entered = 0;
     g_state = TEST_STATE_OFF;
     load_scenario();
 }
@@ -779,6 +898,14 @@ void testmode_tick(void)
             return;
         }
     }
+    if (!g_auto_pack_entered && app_state() == APP_PACKS &&
+        strcmp(g_scenario, "boot") != 0 &&
+        strcmp(g_scenario, "empty") != 0 &&
+        strcmp(g_scenario, "packs") != 0) {
+        g_auto_pack_entered = 1;
+        queue_press(INPUT_CONFIRM);
+        return;
+    }
     if (strcmp(g_scenario, "menu") == 0) {
         step_menu();
     } else if (strcmp(g_scenario, "empty") == 0) {
@@ -793,6 +920,8 @@ void testmode_tick(void)
         step_pause();
     } else if (strcmp(g_scenario, "library") == 0) {
         step_library();
+    } else if (strcmp(g_scenario, "packs") == 0) {
+        step_packs();
     }
 }
 

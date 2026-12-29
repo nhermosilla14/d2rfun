@@ -58,6 +58,15 @@
 #define DIFF_TOP 176
 #define DIFF_BOTTOM 405
 
+#define PACK_VISIBLE_ROWS 5
+#define PACK_ROW_HEIGHT 42
+#define PACK_BOX_HEIGHT 38
+#define PACK_BOX_X 100
+#define PACK_BOX_W 440
+#define PACK_TEXT_X (PACK_BOX_X + 22)
+#define PACK_TOP 176
+#define PACK_BOTTOM 405
+
 #define LANE_FIRST_X 167
 #define LANE_WIDTH 76
 #define ARROW_INSET 6
@@ -460,7 +469,65 @@ void render_text(int x, int y, int scale, u32 color, const char *format, ...)
     font_draw(x, y, scale * 8, color, FONT_ALIGN_LEFT, text);
 }
 
-void render_song_list(int count, int selected)
+void render_pack_list(int selected)
+{
+    int count = storage_pack_count() + 1;
+    int visible = count < PACK_VISIBLE_ROWS ? count : PACK_VISIBLE_ROWS;
+    int first = 0;
+    int top;
+    int row;
+
+    draw_background(BG_MENU);
+    draw_title_plaque("SELECT PACK", 25, COLOR_WHITE);
+
+    if (count > PACK_VISIBLE_ROWS) {
+        first = selected - (PACK_VISIBLE_ROWS - 1);
+        if (first < 0) {
+            first = 0;
+        }
+        if (first > count - PACK_VISIBLE_ROWS) {
+            first = count - PACK_VISIBLE_ROWS;
+        }
+    }
+    top = PACK_TOP + (PACK_BOTTOM - PACK_TOP - visible * PACK_ROW_HEIGHT) / 2;
+
+    for (row = 0; row < visible; row++) {
+        int index = first + row;
+        const char *name = index == 0 ? "All songs"
+                                      : storage_pack_name(index - 1);
+        int songs = index == 0 ? storage_total_count()
+                               : storage_pack_song_count(index - 1);
+        char label[96];
+        char count_buf[24];
+        int y = top + row * PACK_ROW_HEIGHT;
+        int is_selected = index == selected;
+
+        if (!name) {
+            continue;
+        }
+        draw_row_box(PACK_BOX_X, y, PACK_BOX_W, PACK_BOX_HEIGHT, is_selected);
+        fit_text(label, sizeof(label), name, 22, PACK_BOX_W - 160);
+        snprintf(count_buf, sizeof(count_buf), "%d %s", songs,
+                 songs == 1 ? "song" : "songs");
+        if (is_selected) {
+            draw_text_shadow(PACK_TEXT_X, y + 4, 22, COLOR_WHITE,
+                             FONT_ALIGN_LEFT, label);
+        } else {
+            font_draw(PACK_TEXT_X, y + 4, 22, COLOR_SOFT, FONT_ALIGN_LEFT,
+                      label);
+        }
+        if (is_selected) {
+            draw_text_shadow(PACK_BOX_X + PACK_BOX_W - 18, y + 6, 19,
+                             COLOR_CYAN, FONT_ALIGN_RIGHT, count_buf);
+        } else {
+            font_draw(PACK_BOX_X + PACK_BOX_W - 18, y + 6, 19, COLOR_DIM,
+                      FONT_ALIGN_RIGHT, count_buf);
+        }
+    }
+    draw_footer("UP/DOWN: SELECT   CROSS: OPEN");
+}
+
+void render_song_list(int count, int selected, const char *pack_title)
 {
     int visible = count < LIST_VISIBLE_ROWS ? count : LIST_VISIBLE_ROWS;
     int first = 0;
@@ -468,8 +535,12 @@ void render_song_list(int count, int selected)
     int row;
     char title[LIST_BOX_W / 8];
     char artist[LIST_BOX_W / 8];
+    char pack_buf[96];
 
     draw_background(BG_MENU);
+    fit_text(pack_buf, sizeof(pack_buf), pack_title ? pack_title : "All songs",
+             22, 560);
+    draw_title_plaque(pack_buf, 22, COLOR_WHITE);
 
     if (count > LIST_VISIBLE_ROWS) {
         first = selected - (LIST_VISIBLE_ROWS - 1);
@@ -511,7 +582,7 @@ void render_song_list(int count, int selected)
             }
         }
     }
-    draw_footer("UP/DOWN: SELECT   CROSS: PLAY");
+    draw_footer("UP/DOWN: SELECT   CROSS: PLAY   CIRCLE: BACK");
 }
 
 void render_difficulty(const char *title, const Chart *charts, int count,

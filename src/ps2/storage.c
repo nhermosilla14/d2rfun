@@ -10,6 +10,17 @@ static const char *const g_sources[STORAGE_SOURCE_COUNT] = {
     "mass:", "mmce0:", "mmce1:"
 };
 
+typedef struct {
+    char name[STORAGE_PACK_NAME_LEN];
+    int song_count;
+} StoragePack;
+
+static StoragePack g_packs[STORAGE_MAX_PACKS];
+static int g_pack_count;
+static int g_selected_pack = -1;
+static uint16_t g_filtered[STORAGE_MAX_SONGS];
+static int g_filtered_count;
+
 static SongEntry g_songs[STORAGE_MAX_SONGS];
 static int g_count;
 /* Large buffers stay off the EE stack during scans. */
@@ -91,6 +102,68 @@ static int compare_ci(const char *a, const char *b)
     return (unsigned char)lower_char(*a) - (unsigned char)lower_char(*b);
 }
 
+static int find_pack_ci(const char *name)
+{
+    int i;
+
+    for (i = 0; i < g_pack_count; i++) {
+        if (compare_ci(g_packs[i].name, name) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static int register_pack(const char *name)
+{
+    int index = find_pack_ci(name);
+
+    if (index >= 0) {
+        return index;
+    }
+    if (g_pack_count >= STORAGE_MAX_PACKS) {
+        return -1;
+    }
+    index = g_pack_count++;
+    copy_text(g_packs[index].name, sizeof(g_packs[index].name), name);
+    g_packs[index].song_count = 0;
+    return index;
+}
+
+static void sort_packs(void)
+{
+    int i;
+
+    for (i = 1; i < g_pack_count; i++) {
+        StoragePack current = g_packs[i];
+        int j = i - 1;
+
+        while (j >= 0 && (compare_ci(g_packs[j].name, current.name) > 0 ||
+                          (compare_ci(g_packs[j].name, current.name) == 0 &&
+                           strcmp(g_packs[j].name, current.name) > 0))) {
+            g_packs[j + 1] = g_packs[j];
+            j--;
+        }
+        g_packs[j + 1] = current;
+    }
+}
+
+static void rebuild_filtered(void)
+{
+    int i;
+
+    g_filtered_count = 0;
+    if (g_selected_pack >= g_pack_count) {
+        g_selected_pack = -1;
+    }
+    for (i = 0; i < g_count && g_filtered_count < STORAGE_MAX_SONGS; i++) {
+        if (g_selected_pack < 0 ||
+            compare_ci(g_songs[i].pack, g_packs[g_selected_pack].name) == 0) {
+            g_filtered[g_filtered_count++] = (uint16_t)i;
+        }
+    }
+}
+
 static int compare_songs(const SongEntry *a, const SongEntry *b)
 {
     int diff = compare_ci(a->title, b->title);
@@ -116,17 +189,19 @@ static void sort_songs(void)
     }
 }
 
-static void add_song(const char *song, const char *sm_name, const char *folder,
-                     size_t text_length)
+static void add_song(const char *pack, const char *song, const char *sm_name,
+                     const char *folder, size_t text_length)
 {
     SongEntry *entry;
     SimError error;
+    int pack_index;
 
     if (g_count >= STORAGE_MAX_SONGS) {
         return;
     }
     entry = &g_songs[g_count];
     memset(entry, 0, sizeof(*entry));
+    copy_text(entry->pack, sizeof(entry->pack), pack);
     copy_text(entry->folder, sizeof(entry->folder), folder);
     copy_text(entry->sm_name, sizeof(entry->sm_name), sm_name);
 
@@ -143,6 +218,10 @@ static void add_song(const char *song, const char *sm_name, const char *folder,
         copy_text(entry->title, sizeof(entry->title), song);
     }
     g_count++;
+    pack_index = register_pack(pack);
+    if (pack_index >= 0) {
+        g_packs[pack_index].song_count++;
+    }
 }
 
 static void scan_song(const char *root, const char *pack, const char *song)
@@ -187,7 +266,7 @@ static void scan_song(const char *root, const char *pack, const char *song)
     }
     closedir(dir);
     if (found) {
-        add_song(song, sm_name, song_path, text_length);
+        add_song(pack, song, sm_name, song_path, text_length);
     }
 }
 
@@ -253,6 +332,9 @@ void storage_scan_roots(const char *const *roots, int count)
     int index;
 
     g_count = 0;
+    g_pack_count = 0;
+    g_selected_pack = -1;
+    g_filtered_count = 0;
     if (!roots || count <= 0) {
         return;
     }
@@ -260,6 +342,49 @@ void storage_scan_roots(const char *const *roots, int count)
         scan_root(roots[index]);
     }
     sort_songs();
+    sort_packs();
+    rebuild_filtered();
+}
+
+int storage_total_count(void)
+{
+    return g_count;
+}
+
+int storage_pack_count(void)
+{
+    return g_pack_count;
+}
+
+const char *storage_pack_name(int index)
+{
+    if (index < 0 || index >= g_pack_count) {
+        return NULL;
+    }
+    return g_packs[index].name;
+}
+
+int storage_pack_song_count(int index)
+{
+    if (index < 0 || index >= g_pack_count) {
+        return 0;
+    }
+    return g_packs[index].song_count;
+}
+
+int storage_select_pack(int index)
+{
+    if (index < -1 || index >= g_pack_count) {
+        return 0;
+    }
+    g_selected_pack = index;
+    rebuild_filtered();
+    return 1;
+}
+
+int storage_selected_pack(void)
+{
+    return g_selected_pack;
 }
 
 void storage_scan(void)
@@ -269,13 +394,13 @@ void storage_scan(void)
 
 int storage_count(void)
 {
-    return g_count;
+    return g_filtered_count;
 }
 
 const SongEntry *storage_song(int index)
 {
-    if (index < 0 || index >= g_count) {
+    if (index < 0 || index >= g_filtered_count) {
         return NULL;
     }
-    return &g_songs[index];
+    return &g_songs[g_filtered[index]];
 }

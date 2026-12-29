@@ -7,7 +7,8 @@
 #include "ps2/storage.h"
 
 typedef enum {
-    APP_SONG_LIST = 0,
+    APP_PACKS = 0,
+    APP_SONG_LIST,
     APP_DIFFICULTY,
     APP_GAMEPLAY,
     APP_RESULTS,
@@ -41,6 +42,8 @@ int app_pause_selected(void);
 
 AppState app_state(void);
 int app_selected(void);
+int app_pack_selected(void);
+const char *app_current_pack_title(void);
 
 /* Difficulty selection state for the song picked on the song list. */
 int app_difficulty_selected(void);

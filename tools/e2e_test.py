@@ -27,7 +27,7 @@ POLL_INTERVAL = 0.1
 STOP_TIMEOUT = 5.0
 DEFAULT_SCENARIOS = (
     "boot", "menu", "empty", "audio", "play", "difficulty", "direct", "pause",
-    "library",
+    "library", "packs",
 )
 ALPHA_DURATION = 10.0
 BETA_DURATION = 4.0
@@ -185,6 +185,19 @@ DIRECT_SONG_TEMPLATE = """#TITLE:Alpha;
 #STOPS:;
 #MUSIC:{music};
 {charts}"""
+
+
+def prepare_packs(_scenario_dir):
+    def song_sm(title):
+        charts = CHART_TEMPLATE.format(difficulty="Easy", meter=1, rows=BETA_ROWS)
+        return SONG_TEMPLATE.format(name=title, charts=charts).encode("utf-8")
+
+    return {
+        "D2R/TEST.TXT": b"packs\n",
+        "D2R/SONGS/PackA/A1/A1.sm": song_sm("A1"),
+        "D2R/SONGS/PackA/A2/A2.sm": song_sm("A2"),
+        "D2R/SONGS/PackB/B1/B1.sm": song_sm("B1"),
+    }
 
 
 def prepare_pause(scenario_dir):
@@ -720,6 +733,42 @@ def check_library(events, _lines):
     return failures
 
 
+def check_packs(events, _lines):
+    failures = []
+    expected = [
+        ("packs", {"count": "3", "selected": "0",
+                   "names": "All_songs|PackA|PackB"}),
+        ("songlist", {"pack": "All_songs", "songs": "3",
+                      "titles": "A1|A2|B1"}),
+        ("packs", {"count": "3", "selected": "0",
+                   "names": "All_songs|PackA|PackB"}),
+        ("songlist", {"pack": "PackA", "songs": "2",
+                      "titles": "A1|A2"}),
+        ("packs", {"count": "3", "selected": "1",
+                   "names": "All_songs|PackA|PackB"}),
+        ("songlist", {"pack": "PackB", "songs": "1", "titles": "B1"}),
+    ]
+    if len(events) < len(expected):
+        failures.append(
+            f"expected {len(expected)} events, got {len(events)}"
+        )
+        return failures
+    for index, (screen, fields) in enumerate(expected):
+        event = events[index]
+        if event.get("screen") != screen:
+            failures.append(
+                f"event {index}: expected screen={screen}, got "
+                f"{event.get('screen')!r}"
+            )
+        for key, value in fields.items():
+            if event.get(key) != value:
+                failures.append(
+                    f"event {index} {key}: expected {value}, got "
+                    f"{event.get(key)!r}"
+                )
+    return failures
+
+
 SCENARIOS = {
     "boot": {"prepare": prepare_boot, "check": check_boot},
     "menu": {"prepare": prepare_menu, "check": check_menu},
@@ -732,6 +781,7 @@ SCENARIOS = {
     "direct_ogg": {"prepare": prepare_direct_ogg, "check": check_direct},
     "pause": {"prepare": prepare_pause, "check": check_pause},
     "library": {"prepare": prepare_library, "check": check_library},
+    "packs": {"prepare": prepare_packs, "check": check_packs},
 }
 
 

@@ -30,6 +30,7 @@ static int g_pause_selected;
 static AppState g_state;
 static AppMessage g_message;
 static int g_selected;
+static int g_pack_selected;
 
 static int load_charts(const SongEntry *song)
 {
@@ -130,6 +131,7 @@ void app_init(void)
 {
     scan_available_storage();
     g_selected = 0;
+    g_pack_selected = 0;
     g_message = APP_MESSAGE_NONE;
     g_playing_song = -1;
     g_autoplay = 0;
@@ -145,7 +147,7 @@ void app_init(void)
         g_state = APP_MESSAGE;
         g_message = APP_MESSAGE_NO_SONGS;
     } else {
-        g_state = APP_SONG_LIST;
+        g_state = APP_PACKS;
     }
 }
 
@@ -291,12 +293,35 @@ void app_update(uint32_t pressed, uint32_t held)
     (void)held;
 
     switch (g_state) {
+    case APP_PACKS:
+        if (pressed & INPUT_CONFIRM) {
+            int filter = g_pack_selected == 0
+                             ? -1
+                             : g_pack_selected - 1;
+
+            if (storage_select_pack(filter)) {
+                g_selected = 0;
+                g_state = APP_SONG_LIST;
+            }
+        } else if (pressed & INPUT_UP) {
+            if (g_pack_selected > 0) {
+                g_pack_selected--;
+            }
+        } else if (pressed & INPUT_DOWN) {
+            if (g_pack_selected < storage_pack_count()) {
+                g_pack_selected++;
+            }
+        }
+        break;
     case APP_SONG_LIST:
         if (pressed & INPUT_CONFIRM) {
             const SongEntry *song = storage_song(g_selected);
             if (song) {
                 choose_song(song);
             }
+        } else if (pressed & INPUT_BACK) {
+            g_state = APP_PACKS;
+            g_selected = 0;
         } else {
             if (pressed & INPUT_UP) {
                 if (g_selected > 0) {
@@ -361,6 +386,22 @@ AppState app_state(void)
 int app_selected(void)
 {
     return g_selected;
+}
+
+int app_pack_selected(void)
+{
+    return g_pack_selected;
+}
+
+const char *app_current_pack_title(void)
+{
+    const char *name;
+
+    if (g_pack_selected <= 0) {
+        return "All songs";
+    }
+    name = storage_pack_name(g_pack_selected - 1);
+    return name ? name : "All songs";
 }
 
 const SongEntry *app_current_song(void)
