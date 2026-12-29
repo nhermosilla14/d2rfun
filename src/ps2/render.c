@@ -98,9 +98,9 @@ static const u32 g_judgement_colors[JUDGE_COUNT] = {
 
 static GSGLOBAL *g_gs;
 static GSTEXTURE g_font_tex;
-static GSTEXTURE g_arrow_tex;
+static GSTEXTURE g_arrow_tex[SIM_LANES];
 static u32 g_font_pixels[FONT_ATLAS_WIDTH * FONT_ATLAS_HEIGHT] __attribute__((aligned(64)));
-static u32 g_arrow_pixels[ARROW_SIZE * ARROW_SIZE] __attribute__((aligned(64)));
+static u32 g_arrow_pixels[SIM_LANES][ARROW_SIZE * ARROW_SIZE] __attribute__((aligned(64)));
 
 static u64 to_rgbaq(u32 color)
 {
@@ -139,10 +139,33 @@ static void build_font_atlas(void)
     }
 }
 
-static void build_arrow_texture(void)
+/* Pixel for the lane's arrow texture, rotated so the arrow points in the lane
+ * direction: lane 0 left, 1 down, 2 up, 3 right. The base shape points up. */
+static u32 arrow_pixel(const u32 *base, int lane, int x, int y)
 {
+    const int last = ARROW_SIZE - 1;
+
+    switch (lane) {
+    case 0: /* left: 90 degrees counter-clockwise */
+        return base[x * ARROW_SIZE + (last - y)];
+    case 1: /* down: 180 degrees */
+        return base[(last - y) * ARROW_SIZE + (last - x)];
+    case 3: /* right: 90 degrees clockwise */
+        return base[(last - x) * ARROW_SIZE + y];
+    case 2:
+    default: /* up */
+        return base[y * ARROW_SIZE + x];
+    }
+}
+
+static void build_arrow_textures(void)
+{
+    int lane;
     int x;
     int y;
+
+    /* Build the base up arrow in the up lane first, then rotate into the rest. */
+    u32 *up = g_arrow_pixels[2];
 
     memset(g_arrow_pixels, 0, sizeof(g_arrow_pixels));
     for (y = 4; y <= 60; y++) {
@@ -155,7 +178,17 @@ static void build_arrow_texture(void)
                 inside = 1;
             }
             if (inside) {
-                g_arrow_pixels[y * ARROW_SIZE + x] = 0xFFFFFFFFu;
+                up[y * ARROW_SIZE + x] = 0xFFFFFFFFu;
+            }
+        }
+    }
+    for (lane = 0; lane < SIM_LANES; lane++) {
+        if (lane == 2) {
+            continue;
+        }
+        for (y = 0; y < ARROW_SIZE; y++) {
+            for (x = 0; x < ARROW_SIZE; x++) {
+                g_arrow_pixels[lane][y * ARROW_SIZE + x] = arrow_pixel(up, lane, x, y);
             }
         }
     }
@@ -278,6 +311,8 @@ static void render_text_centered_wrapped(int *y, int scale, u32 color,
 
 void render_init(void)
 {
+    int lane;
+
     g_gs = gsKit_init_global();
     g_gs->Mode = GS_MODE_NTSC;
     g_gs->Interlace = GS_INTERLACED;
@@ -296,9 +331,11 @@ void render_init(void)
     gsKit_set_clamp(g_gs, GS_CMODE_CLAMP);
 
     build_font_atlas();
-    build_arrow_texture();
+    build_arrow_textures();
     upload_texture(&g_font_tex, g_font_pixels, FONT_ATLAS_WIDTH, FONT_ATLAS_HEIGHT);
-    upload_texture(&g_arrow_tex, g_arrow_pixels, ARROW_SIZE, ARROW_SIZE);
+    for (lane = 0; lane < SIM_LANES; lane++) {
+        upload_texture(&g_arrow_tex[lane], g_arrow_pixels[lane], ARROW_SIZE, ARROW_SIZE);
+    }
 }
 
 void render_begin(void)
@@ -431,7 +468,7 @@ void render_gameplay(const char *title, const Chart *chart, const Gameplay *play
         }
         color = lit ? COLOR_RECEPTOR_LIT
                     : scale_rgb(g_lane_colors[lane], RECEPTOR_DIM_PERCENT);
-        gsKit_prim_sprite_texture(g_gs, &g_arrow_tex, (float)x, (float)RECEPTOR_Y,
+        gsKit_prim_sprite_texture(g_gs, &g_arrow_tex[lane], (float)x, (float)RECEPTOR_Y,
                                   0.0f, 0.0f, (float)(x + RECEPTOR_SIZE),
                                   (float)(RECEPTOR_Y + RECEPTOR_SIZE),
                                   (float)ARROW_SIZE, (float)ARROW_SIZE, 1,
@@ -452,7 +489,7 @@ void render_gameplay(const char *title, const Chart *chart, const Gameplay *play
             }
             lane = note->lane;
             x = LANE_FIRST_X + lane * (LANE_WIDTH + LANE_GAP);
-            gsKit_prim_sprite_texture(g_gs, &g_arrow_tex, (float)x, y, 0.0f,
+            gsKit_prim_sprite_texture(g_gs, &g_arrow_tex[lane], (float)x, y, 0.0f,
                                       0.0f, (float)(x + RECEPTOR_SIZE),
                                       y + (float)RECEPTOR_SIZE,
                                       (float)ARROW_SIZE, (float)ARROW_SIZE, 1,
