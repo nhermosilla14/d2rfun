@@ -699,7 +699,7 @@ void render_gameplay(const char *title, const Chart *chart, const Gameplay *play
     draw_text_shadow(145, FOOTER_Y, 18, COLOR_WHITE, FONT_ALIGN_CENTER,
                      "ARROWS: HIT");
     draw_text_shadow(470, FOOTER_Y, 18, COLOR_WHITE, FONT_ALIGN_CENTER,
-                     "START: QUIT");
+                     "START: PAUSE");
 }
 
 void render_pause_menu(int selected)
