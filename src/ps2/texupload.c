@@ -101,7 +101,7 @@ void ps2_texture_upload_batch(GSTEXTURE *const *textures, int count)
     *p++ = DMA_TAG(0, 0, DMA_END, 0, 0, 0);
     *p++ = 0;
     chain_qwords = (u32)((p - g_chain) / 2);
-    dmaKit_wait_fast();
+    dmaKit_wait(DMA_CHANNEL_GIF, 0);
     dmaKit_send_chain(DMA_CHANNEL_GIF, g_chain, chain_qwords);
-    dmaKit_wait_fast();
+    dmaKit_wait(DMA_CHANNEL_GIF, 0);
 }

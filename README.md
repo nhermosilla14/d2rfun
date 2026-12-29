@@ -85,9 +85,9 @@ For a standalone PS2, copy `d2r.elf` to a USB drive or memory card and launch it
 
 The UI artwork lives under `assets/`:
 
-- `assets/source/` holds the design references and backgrounds (`background_with_hud.jpeg`, `menu_background.jpeg`, and the original mockups).
+- `assets/source/` holds the design references and backgrounds (`background_with_hud.jpeg`, `menu_background.jpeg`, the boot `splash.jpeg`, and the original mockups).
 - `assets/fonts/Montserrat-BlackItalic.ttf` is the display font, distributed under the SIL Open Font License (`assets/fonts/OFL.txt`).
-- `assets/generated/*.bin` contains the raw texture data (power-of-two tiled backgrounds in 16-bit color, RGBA arrows extracted from the design, and the bitmap font atlas) that `src/ps2/assets_blob.S` embeds into `d2r.elf`.
+- `assets/generated/*.bin` contains the raw texture data (power-of-two tiled menu/stage/splash backgrounds in 16-bit color, RGBA arrows extracted from the design, and the bitmap font atlas) that `src/ps2/assets_blob.S` embeds into `d2r.elf`.
 - `src/ps2/font.c` renders antialiased text from the embedded font atlas; `src/ps2/texupload.c` uploads the textures into GS VRAM at boot.
 
 The generated `.bin` files are committed so a normal `make` needs only PS2SDK. To regenerate them after changing source artwork or the font, install the asset tooling and run the generator:
@@ -197,7 +197,7 @@ src/ps2/font.c/.h          TTF-derived bitmap font atlas rendering
 src/ps2/texupload.c/.h     batched GS VRAM texture uploader
 src/ps2/assets_blob.S      embeds generated UI textures with .incbin
 src/ps2/assets_meta.h      generated font metrics and background tile layout
-assets/source/             design references and background artwork
+assets/source/             design references, backgrounds and boot splash artwork
 assets/fonts/              Montserrat Black Italic and its OFL license
 assets/generated/          generated embedded texture binaries
 tools/build_assets.py      converts source artwork/font into embedded assets

@@ -96,6 +96,7 @@ static const u32 g_judgement_colors[JUDGE_COUNT] = {
 
 extern const unsigned char asset_stage_bg[];
 extern const unsigned char asset_menu_bg[];
+extern const unsigned char asset_splash_bg[];
 extern const unsigned char asset_arrows[];
 
 enum {
@@ -105,6 +106,7 @@ enum {
 
 static GSGLOBAL *g_gs;
 static GSTEXTURE g_bg_tex[2][ASSET_TILE_COUNT];
+static GSTEXTURE g_splash_tex[ASSET_TILE_COUNT];
 static GSTEXTURE g_arrow_tex[SIM_LANES * 2];
 
 static u64 to_rgbaq(u32 color)
@@ -336,6 +338,9 @@ void render_init_assets(void)
 {
     int index;
 
+    /* Reuse the texture arena; pre-boot splash tiles are no longer needed
+     * once their pixels are in the displayed framebuffer. */
+    g_gs->CurrentPointer = g_gs->TexturePointer;
     for (index = 0; index < ASSET_TILE_COUNT * 2; index++) {
         GSTEXTURE *tex =
             &g_bg_tex[index / ASSET_TILE_COUNT][index % ASSET_TILE_COUNT];
@@ -392,48 +397,44 @@ void render_init(void)
     render_init_assets();
 }
 
+void render_splash_prepare(void)
+{
+    GSTEXTURE *items[ASSET_TILE_COUNT];
+    size_t offset = 0;
+    int index;
+
+    for (index = 0; index < ASSET_TILE_COUNT; index++) {
+        GSTEXTURE *tex = &g_splash_tex[index];
+        const AssetTile *tile = &ASSET_BG_TILES[index];
+
+        memset(tex, 0, sizeof(*tex));
+        tex->Width = tile->w;
+        tex->Height = tile->h;
+        tex->PSM = GS_PSM_CT16;
+        tex->Filter = GS_FILTER_NEAREST;
+        tex->Mem = (u32 *)(asset_splash_bg + offset);
+        offset += (size_t)tile->w * (size_t)tile->h * 2;
+        tex->Vram = gsKit_vram_alloc(
+            g_gs, gsKit_texture_size(tile->w, tile->h, GS_PSM_CT16),
+            GSKIT_ALLOC_USERBUFFER);
+        items[index] = tex;
+    }
+    ps2_texture_upload_batch(items, ASSET_TILE_COUNT);
+}
+
 void render_splash_screen(void)
 {
-    static const unsigned char glyph_d[7] = {
-        0x1e, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1e
-    };
-    static const unsigned char glyph_2[7] = {
-        0x0e, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1f
-    };
-    static const unsigned char glyph_r[7] = {
-        0x1e, 0x11, 0x11, 0x1e, 0x14, 0x12, 0x11
-    };
-    const unsigned char *glyphs[3] = {glyph_d, glyph_2, glyph_r};
-    const float cell = 14.0f;
-    const float start_x = 201.0f;
-    const float start_y = 150.0f;
-    int letter;
-    int row;
-    int col;
+    int index;
 
-    draw_solid(0.0f, 0.0f, (float)RENDER_WIDTH, (float)RENDER_HEIGHT,
-               COLOR_BACKGROUND);
-    draw_solid(0.0f, 0.0f, (float)RENDER_WIDTH, 54.0f, RENDER_RGB(28, 12, 68));
-    draw_solid(0.0f, 394.0f, (float)RENDER_WIDTH, (float)RENDER_HEIGHT,
-               RENDER_RGB(28, 12, 68));
-    draw_solid(60.0f, 44.0f, 580.0f, 50.0f, COLOR_YELLOW);
-    for (letter = 0; letter < 3; letter++) {
-        float origin_x = start_x + (float)letter * (cell * 6.0f);
+    for (index = 0; index < ASSET_TILE_COUNT; index++) {
+        const AssetTile *tile = &ASSET_BG_TILES[index];
 
-        for (row = 0; row < 7; row++) {
-            for (col = 0; col < 5; col++) {
-                if ((glyphs[letter][row] & (0x10u >> col)) != 0) {
-                    float x0 = origin_x + (float)col * cell;
-                    float y0 = start_y + (float)row * cell;
-
-                    draw_solid(x0, y0, x0 + cell - 2.0f, y0 + cell - 2.0f,
-                               COLOR_YELLOW);
-                }
-            }
-        }
+        gsKit_prim_sprite_texture(g_gs, &g_splash_tex[index],
+                                  (float)tile->x, (float)tile->y, 0.0f, 0.0f,
+                                  (float)(tile->x + tile->w),
+                                  (float)(tile->y + tile->h), (float)tile->w,
+                                  (float)tile->h, 1, tex_full_color());
     }
-    draw_solid(170.0f, 278.0f, 470.0f, 286.0f, COLOR_PLAQUE_EDGE);
-    draw_solid(204.0f, 292.0f, 436.0f, 296.0f, RENDER_RGB(80, 140, 255));
 }
 
 void render_begin(void)

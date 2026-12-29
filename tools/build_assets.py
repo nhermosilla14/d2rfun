@@ -87,9 +87,17 @@ def make_backgrounds():
     strip = stage.crop((0, 419, WIDTH, HEIGHT))
     menu.paste(strip, (0, 419))
 
+    splash_src = Image.open(SRC / "splash.jpeg").convert("RGB")
+    crop_w = int(round(splash_src.height * WIDTH / HEIGHT))
+    left = max(0, (splash_src.width - crop_w) // 2)
+    splash_src = splash_src.crop((left, 0, left + crop_w, splash_src.height))
+    splash = splash_src.resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
+
     stage.save(PREVIEW / "preview_stage.png")
     menu.save(PREVIEW / "preview_menu.png")
-    for name, im in (("stage_bg", stage), ("menu_bg", menu)):
+    splash.save(PREVIEW / "preview_splash.png")
+    for name, im in (("stage_bg", stage), ("menu_bg", menu),
+                     ("splash_bg", splash)):
         blob = bytearray()
         for (tx, ty, tw, th) in BG_TILES:
             tile = im.crop((tx, ty, tx + tw, ty + th))
@@ -414,6 +422,7 @@ def write_blob_asm():
     blobs = [
         "stage_bg",
         "menu_bg",
+        "splash_bg",
         "arrows",
         "font_atlas",
     ]

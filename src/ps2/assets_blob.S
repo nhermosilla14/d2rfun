@@ -15,6 +15,13 @@ asset_menu_bg:
 .global asset_menu_bg_end
 asset_menu_bg_end:
 .balign 64
+.global asset_splash_bg
+.type asset_splash_bg, @object
+asset_splash_bg:
+.incbin "assets/generated/splash_bg.bin"
+.global asset_splash_bg_end
+asset_splash_bg_end:
+.balign 64
 .global asset_arrows
 .type asset_arrows, @object
 asset_arrows:

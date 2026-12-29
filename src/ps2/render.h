@@ -18,6 +18,7 @@
 void render_init(void);
 void render_init_display(void);
 void render_init_assets(void);
+void render_splash_prepare(void);
 void render_splash_screen(void);
 void render_begin(void);
 void render_end(void);

@@ -51,6 +51,7 @@ int main(void)
     /* Bring the display up before slow IOP/module/storage probing so the TV
      * locks onto a picture instead of showing its no-signal pattern. */
     render_init_display();
+    render_splash_prepare();
     render_begin();
     render_splash_screen();
     render_end();
