@@ -27,6 +27,7 @@ POLL_INTERVAL = 0.1
 STOP_TIMEOUT = 5.0
 DEFAULT_SCENARIOS = (
     "boot", "menu", "empty", "audio", "play", "difficulty", "direct", "pause",
+    "library",
 )
 ALPHA_DURATION = 10.0
 BETA_DURATION = 4.0
@@ -188,6 +189,16 @@ DIRECT_SONG_TEMPLATE = """#TITLE:Alpha;
 
 def prepare_pause(scenario_dir):
     return prepare_songs(scenario_dir, "pause")
+
+
+def prepare_library(_scenario_dir):
+    charts = CHART_TEMPLATE.format(difficulty="Easy", meter=1, rows=BETA_ROWS)
+    files = {"D2R/TEST.TXT": b"library\n"}
+    for i in range(70):
+        title = f"Track{i:02d}"
+        sm = SONG_TEMPLATE.format(name=title, charts=charts)
+        files[f"D2R/SONGS/Many/Song{i:02d}/Song{i:02d}.sm"] = sm.encode("utf-8")
+    return files
 
 
 def prepare_direct_song(scenario_dir, extension):
@@ -696,6 +707,19 @@ def check_pause(events, _lines):
     return failures
 
 
+def check_library(events, _lines):
+    failures = []
+    first = events[0] if events else {}
+    if first.get("screen") != "songlist":
+        failures.append(f"expected screen=songlist, got {first.get('screen')!r}")
+    if first.get("songs") != "70":
+        failures.append(f"expected songs=70, got {first.get('songs')!r}")
+    expected = "|".join(f"Track{i:02d}" for i in range(70))
+    if first.get("titles") != expected:
+        failures.append("song list titles did not contain all 70 sorted tracks")
+    return failures
+
+
 SCENARIOS = {
     "boot": {"prepare": prepare_boot, "check": check_boot},
     "menu": {"prepare": prepare_menu, "check": check_menu},
@@ -707,6 +731,7 @@ SCENARIOS = {
     "direct_mp3": {"prepare": prepare_direct_mp3, "check": check_direct},
     "direct_ogg": {"prepare": prepare_direct_ogg, "check": check_direct},
     "pause": {"prepare": prepare_pause, "check": check_pause},
+    "library": {"prepare": prepare_library, "check": check_library},
 }
 
 

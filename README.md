@@ -157,7 +157,7 @@ Build and run:
 make && make test-e2e
 ```
 
-`make test-e2e` uses `.venv/bin/python` when it exists. By default it runs eight scenarios in order, each with its own FAT32 USB image and `D2R/TEST.TXT` pointing at a scenario in the game:
+`make test-e2e` uses `.venv/bin/python` when it exists. By default it runs nine scenarios in order, each with its own FAT32 USB image and `D2R/TEST.TXT` pointing at a scenario in the game:
 
 - `boot`: logs the module load results, USB state and MMCE presence to `D2R/RESULT.TXT`; the test asserts every module loaded (including the embedded `hidpad` driver and the readable `d2rpad:state` device, `sio2man` and `mmceman`), `boot=ok`, `usb=mounted`, `mmce=missing` (PCSX2 has no MMCE device) and `input_hidpad=ready`.
 - `menu`: generates two fixture songs with sine WAVs and converts them with `tools/convert_song.py` into `D2R/SONGS/Test/`: `Alpha` (Beginner 16 tap notes and Hard 4 tap notes at 120 BPM over a 10 s WAV) and `Beta` (Easy 4 tap notes over a 4 s WAV). The test asserts the song list reports both titles, that an injected Down then Cross opens the difficulty screen for `Beta` (`Easy:2`), that confirming it opens the gameplay screen for `Beta` at `Easy`, and that an injected Start/Select returns to the song list.
@@ -167,6 +167,7 @@ make && make test-e2e
 - `difficulty`: uses the same fixture songs, opens `Alpha`, checks the difficulty list `Beginner:1|Hard:8`, injects Back to return to the song list, reopens `Alpha`, selects Hard, confirms and autoplays to results `score=4000`, `max_combo=4`, `marvelous=4`, then returns to the song list.
 - `direct`: stages an unconverted original-style folder (`Alpha.sm` with `#MUSIC:audio.wav`) containing a 44.1 kHz sine WAV and verifies autoplay through gameplay to results (`score=4000`, `max_combo=4`, `marvelous=4`) and back to the song list, exercising streaming decode, resampling and prebuffering.
 - `pause`: autoplays `Alpha`, opens the pause menu with Start, verifies the song clock is frozen while paused, resumes and checks the clock advances, pauses again and selects Restart to check the clock resets near zero, then pauses again and selects Exit to return to the song list.
+- `library`: stages 70 minimal songs under one pack and asserts the song list reports `songs=70` with all titles sorted (guards the raised 1024-song limit in the actual ELF).
 
 Two optional scenarios, `direct_mp3` and `direct_ogg`, stage the same folder with `audio.mp3` or `audio.ogg` encoded with `ffmpeg` and run the same assertions. They need `ffmpeg` with libmp3lame/libvorbis encoders on `PATH` and can be run explicitly:
 

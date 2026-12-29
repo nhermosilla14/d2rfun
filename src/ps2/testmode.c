@@ -699,6 +699,17 @@ static void step_pause(void)
     }
 }
 
+static void step_library(void)
+{
+    if (app_state() == APP_MESSAGE) {
+        add_event("screen=message reason=%s\n", app_message_reason());
+        finish_test();
+    } else if (app_state() == APP_SONG_LIST) {
+        log_song_list();
+        finish_test();
+    }
+}
+
 static void start_scenario(void)
 {
     g_events[0] = '\0';
@@ -713,7 +724,8 @@ static void start_scenario(void)
     } else if (strcmp(g_scenario, "menu") == 0 || strcmp(g_scenario, "empty") == 0 ||
                strcmp(g_scenario, "audio") == 0 || strcmp(g_scenario, "play") == 0 ||
                strcmp(g_scenario, "difficulty") == 0 ||
-               strcmp(g_scenario, "pause") == 0) {
+               strcmp(g_scenario, "pause") == 0 ||
+               strcmp(g_scenario, "library") == 0) {
         if (strcmp(g_scenario, "audio") == 0) {
             g_phase = PHASE_AUDIO_WAIT_LIST;
         } else if (strcmp(g_scenario, "play") == 0) {
@@ -779,6 +791,8 @@ void testmode_tick(void)
         step_difficulty();
     } else if (strcmp(g_scenario, "pause") == 0) {
         step_pause();
+    } else if (strcmp(g_scenario, "library") == 0) {
+        step_library();
     }
 }
 

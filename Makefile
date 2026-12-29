@@ -17,7 +17,7 @@ EE_OBJS = src/ps2/main.o src/ps2/boot.o src/ps2/render.o src/ps2/font.o src/ps2/
 	$(GEN_OBJS)
 EE_INCS += -Isrc -I$(GSKIT)/include -I$(PS2SDK)/ports/include
 EE_LDFLAGS += -L$(GSKIT)/lib -L$(PS2SDK)/ports/lib
-EE_CFLAGS += -Wall -Wextra
+EE_CFLAGS += -Wall -Wextra -MMD -MP
 EE_LIBS = -lgskit -ldmakit -lpad -laudsrv -lfileXio -lpatches -ldebug \
 	-lvorbisfile -lvorbis -logg -lmad -lm
 
@@ -45,7 +45,7 @@ endif
 all: $(EE_BIN)
 
 clean:
-	rm -f $(EE_BIN) $(EE_OBJS) $(GEN_SRCS)
+	rm -f $(EE_BIN) $(EE_OBJS) $(EE_OBJS:.o=.d) $(GEN_SRCS)
 	rm -rf $(HOST_TEST_DIR) build/iop
 
 run: $(EE_BIN)
@@ -96,4 +96,6 @@ $(GEN_DIR)/%_irx.c: $(IRX_DIR)/%.irx
 
 include $(PS2SDK)/samples/Makefile.pref
 include $(PS2SDK)/samples/Makefile.eeglobal
+
+-include $(EE_OBJS:.o=.d)
 endif
