@@ -167,6 +167,8 @@ static void build_boot_events(void)
     }
     length = append_event(g_events, sizeof(g_events), length, "usb=%s\n",
                           boot_usb_mounted() ? "mounted" : "missing");
+    length = append_event(g_events, sizeof(g_events), length, "mmce=%s\n",
+                          boot_mmce_mounted() ? "mounted" : "missing");
     length = append_event(g_events, sizeof(g_events), length, "input_hidpad=%s\n",
                           input_hidpad_ready() ? "ready" : "missing");
 }

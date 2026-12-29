@@ -8,10 +8,10 @@
 #include "ps2/boot.h"
 #include "ps2/storage.h"
 
-#define MSG_NO_USB_TITLE "No USB drive"
-#define MSG_NO_USB_DETAIL "Connect a USB drive with songs and restart"
+#define MSG_NO_MEDIA_TITLE "No storage found"
+#define MSG_NO_MEDIA_DETAIL "Connect a USB drive or MMCE card and restart"
 #define MSG_NO_SONGS_TITLE "No songs found"
-#define MSG_NO_SONGS_DETAIL "Add converted songs under D2R/SONGS on the USB drive"
+#define MSG_NO_SONGS_DETAIL "Add converted songs under D2R/SONGS on the USB drive or MMCE card"
 #define MSG_AUDIO_ERROR_TITLE "Audio error"
 #define MSG_SONG_ERROR_TITLE "Song error"
 #define MSG_SONG_ERROR_DETAIL "Cannot load song chart"
@@ -105,9 +105,26 @@ static void start_song(const SongEntry *song, Chart *chart)
     g_state = APP_GAMEPLAY;
 }
 
+static void scan_available_storage(void)
+{
+    const char *roots[STORAGE_SOURCE_COUNT];
+    int count = 0;
+
+    if (boot_usb_mounted()) {
+        roots[count++] = storage_source_root(STORAGE_SOURCE_USB);
+    }
+    if (boot_mmce_slot_mounted(0)) {
+        roots[count++] = storage_source_root(STORAGE_SOURCE_MMCE0);
+    }
+    if (boot_mmce_slot_mounted(1)) {
+        roots[count++] = storage_source_root(STORAGE_SOURCE_MMCE1);
+    }
+    storage_scan_roots(roots, count);
+}
+
 void app_init(void)
 {
-    storage_scan();
+    scan_available_storage();
     g_selected = 0;
     g_message = APP_MESSAGE_NONE;
     g_playing_song = -1;
@@ -115,9 +132,9 @@ void app_init(void)
     g_chart_count = 0;
     g_difficulty_selected = 0;
 
-    if (!boot_usb_mounted()) {
+    if (!boot_usb_mounted() && !boot_mmce_mounted()) {
         g_state = APP_MESSAGE;
-        g_message = APP_MESSAGE_NO_USB;
+        g_message = APP_MESSAGE_NO_MEDIA;
     } else if (storage_count() == 0) {
         g_state = APP_MESSAGE;
         g_message = APP_MESSAGE_NO_SONGS;
@@ -320,8 +337,8 @@ AppMessage app_message(void)
 const char *app_message_reason(void)
 {
     switch (g_message) {
-    case APP_MESSAGE_NO_USB:
-        return "no_usb";
+    case APP_MESSAGE_NO_MEDIA:
+        return "no_media";
     case APP_MESSAGE_NO_SONGS:
         return "no_songs";
     case APP_MESSAGE_AUDIO_ERROR:
@@ -337,8 +354,8 @@ const char *app_message_reason(void)
 const char *app_message_title(void)
 {
     switch (g_message) {
-    case APP_MESSAGE_NO_USB:
-        return MSG_NO_USB_TITLE;
+    case APP_MESSAGE_NO_MEDIA:
+        return MSG_NO_MEDIA_TITLE;
     case APP_MESSAGE_NO_SONGS:
         return MSG_NO_SONGS_TITLE;
     case APP_MESSAGE_AUDIO_ERROR:
@@ -354,8 +371,8 @@ const char *app_message_title(void)
 const char *app_message_detail(void)
 {
     switch (g_message) {
-    case APP_MESSAGE_NO_USB:
-        return MSG_NO_USB_DETAIL;
+    case APP_MESSAGE_NO_MEDIA:
+        return MSG_NO_MEDIA_DETAIL;
     case APP_MESSAGE_NO_SONGS:
         return MSG_NO_SONGS_DETAIL;
     case APP_MESSAGE_AUDIO_ERROR:

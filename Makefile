@@ -1,6 +1,6 @@
 EE_BIN  = d2r.elf
 
-IRX_MODULES = iomanX fileXio usbd bdm bdmfs_fatfs usbmass_bd audsrv
+IRX_MODULES = iomanX fileXio usbd bdm bdmfs_fatfs usbmass_bd audsrv sio2man mmceman
 IRX_DIR = $(PS2SDK)/iop/irx
 GEN_DIR = build/gen
 HIDPAD_DIR = src/iop/hidpad
@@ -65,6 +65,11 @@ test: $(HOST_TEST_BINS)
 $(HOST_TEST_DIR)/%: tests/host/%.c $(CORE_SRCS) $(CORE_HDRS)
 	@mkdir -p $(HOST_TEST_DIR)
 	$(CC) $(HOST_CFLAGS) -Isrc $(CORE_SRCS) $< -o $@ -lm
+
+$(HOST_TEST_DIR)/test_storage: tests/host/test_storage.c src/ps2/storage.c \
+		src/ps2/storage.h $(CORE_HDRS)
+	@mkdir -p $(HOST_TEST_DIR)
+	$(CC) $(HOST_CFLAGS) -Isrc $(CORE_SRCS) src/ps2/storage.c $< -o $@ -lm
 
 test-e2e:
 	$(PYTHON_E2E) tools/e2e_test.py

@@ -6,6 +6,13 @@
 #define STORAGE_MAX_SONGS 64
 #define STORAGE_FOLDER_LEN 256
 #define STORAGE_SM_NAME_LEN 64
+#define STORAGE_SOURCE_COUNT 3
+
+enum {
+    STORAGE_SOURCE_USB = 0,
+    STORAGE_SOURCE_MMCE0 = 1,
+    STORAGE_SOURCE_MMCE1 = 2
+};
 
 typedef struct {
     char title[SIM_TITLE_LEN];
@@ -15,9 +22,17 @@ typedef struct {
     char music[SIM_MUSIC_NAME_LEN];
 } SongEntry;
 
-/* Scans mass:/D2R/SONGS/<pack>/<song>/ and fills the song table, sorted by
- * title (case-insensitive, then folder). Missing directories yield no songs. */
+/* Default device roots in scan order: USB mass storage, then both MMCE slots. */
+const char *storage_source_root(int index);
+
+/* Scans the default roots and fills the song table, sorted by title
+ * (case-insensitive, then folder path). Missing roots yield no songs. */
 void storage_scan(void);
+
+/* Scans explicit device roots (for example "mass:", "mmce0:") looking for
+ * <root>/D2R/SONGS/<pack>/<song>/, combining all results into one sorted table.
+ * Empty or missing roots are ignored. */
+void storage_scan_roots(const char *const *roots, int count);
 
 int storage_count(void);
 const SongEntry *storage_song(int index);

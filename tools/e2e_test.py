@@ -51,7 +51,8 @@ REQUIRED_BOOT_MODULES = (
     "bdm",
     "bdmfs_fatfs",
     "usbmass_bd",
-    "SIO2MAN",
+    "sio2man",
+    "mmceman",
     "PADMAN",
     "LIBSD",
     "audsrv",
@@ -191,6 +192,8 @@ def check_boot(events, _lines):
         failures.append(f"expected boot=ok, got {merged.get('boot')!r}")
     if merged.get("usb") != "mounted":
         failures.append(f"expected usb=mounted, got {merged.get('usb')!r}")
+    if merged.get("mmce") != "missing":
+        failures.append(f"expected mmce=missing, got {merged.get('mmce')!r}")
     if merged.get("input_hidpad") != "ready":
         failures.append(
             "expected input_hidpad=ready, got "

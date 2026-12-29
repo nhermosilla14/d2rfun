@@ -1,6 +1,6 @@
 # D2R
 
-D2R is an open-source dance rhythm game for the PlayStation 2, in the spirit of Dance Dance Revolution. It plays StepMania-format songs loaded from a USB drive and supports USB dance mats as well as regular PS2 controllers and controller-port dance mats. It is built with [PS2SDK](https://github.com/ps2dev/ps2sdk).
+D2R is an open-source dance rhythm game for the PlayStation 2, in the spirit of Dance Dance Revolution. It plays StepMania-format songs loaded from a USB drive or MMCE memory-card storage (SD2PSX, MemCard PRO2 and other MMCE devices) and supports USB dance mats as well as regular PS2 controllers and controller-port dance mats. It is built with [PS2SDK](https://github.com/ps2dev/ps2sdk).
 
 > **Status:** early development. The repository builds a PS2 ELF with an embedded IOP boot stack that mounts a USB drive, scans `D2R/SONGS/` for converted songs, lets you pick a song and chart difficulty, and plays the chart with a neon D2RFun presentation: four-lane arrow gameplay driven by an audio-derived song clock, DDR-style timing judgements, combo and score, results, and a 48 kHz audio stream.
 
@@ -31,12 +31,21 @@ make clean    # removes build output
 ## Run
 
 `d2r.elf` is self-contained: the IOP modules it needs (`iomanX`, `fileXio`, the USB
-mass-storage stack, `audsrv` and the built-in `d2r_hidpad` USB dance mat driver) are
-embedded at build time, so no files next to the ELF are required. At boot the game resets
-the IOP, loads the module stack, waits for the USB drive and scans
-`mass:/D2R/SONGS/<pack>/<song>/` for song folders with a `.sm` file.
+mass-storage stack, ps2sdk `sio2man` + `mmceman` for MMCE cards, `audsrv` and the built-in
+`d2r_hidpad` USB dance mat driver) are embedded at build time, so no files next to the ELF are
+required. At boot the game resets the IOP, loads the module stack and looks for storage on
+USB (`mass:`) and in either memory-card slot using an MMCE device (`mmce0:`/`mmce1:`).
 
-With a prepared USB drive holding at least one converted song, the game shows the song list with each song's `#TITLE` (folder name when empty) and `#ARTIST`:
+Songs can live on a USB drive and/or an MMCE SD card; the game scans
+`mass:/D2R/SONGS/<pack>/<song>/`, `mmce0:/D2R/SONGS/<pack>/<song>/` and
+`mmce1:/D2R/SONGS/<pack>/<song>/` and combines every song with a `.sm` file into one list,
+sorted by title (up to 64 songs across all sources). Each song plays from the device it was
+found on. An MMCE device in the first memory-card slot is `mmce0:`; the second slot is
+`mmce1:`. MMCE and MX4SIO share the memory-card bus, so only one of them can be used at a time;
+MX4SIO itself is not supported. Put the `D2R` folder from the converter at the root of the USB
+drive or SD card.
+
+With any prepared storage holding at least one converted song, the game shows the song list with each song's `#TITLE` (folder name when empty) and `#ARTIST`:
 
 - D-pad Up/Down moves the song selection.
 - Cross (or Start) loads the selected song's `.sm` and opens a difficulty screen listing every `dance-single` chart with its difficulty name and level meter (Beginner, Easy, Medium, Hard, Challenge, Edit, sorted in that order; unknown or missing difficulty names appear after them, with missing shown as "Normal"). Up/Down chooses a difficulty, Cross (or Start) starts that chart, and Circle (or Select) returns to the song list. Every song shows this step, even single-chart songs.
@@ -47,7 +56,7 @@ With a prepared USB drive holding at least one converted song, the game shows th
 - When the song ends (all notes judged and the audio finished), the results screen shows the score, max combo and the count of each judgement. Cross or Circle returns to the song list; starting another song resets all gameplay state.
 - If the `.sm` file cannot be loaded or has no `dance-single` chart, a "Song error" message ("Cannot load song chart") shows. If the WAV cannot be opened or is not PCM, 2-channel, 44100 or 48000 Hz, 16-bit audio, an "Audio error" message shows the reason. Cross or Circle returns to the song list from either message.
 
-Without a USB drive the game shows a "No USB drive" message; with a mounted drive that has no songs it shows "No songs found". Both screens stay responsive.
+Without a USB drive or MMCE card the game shows a "No storage found" message; with mounted storage that has no songs it shows "No songs found". Both screens stay responsive.
 
 In PCSX2:
 
@@ -88,7 +97,7 @@ python3 tools/build_assets.py
 
 ## Preparing songs
 
-Convert a StepMania song folder (one `.sm` simfile plus its referenced audio) into a PS2-ready folder on a USB drive:
+Convert a StepMania song folder (one `.sm` simfile plus its referenced audio) into a PS2-ready folder on a USB drive or MMCE SD card:
 
 ```sh
 python3 tools/convert_song.py <song_dir> --out <usb_root> [--pack <pack>] [--name <song>]
@@ -120,6 +129,7 @@ make test
 - `tests/host/test_gameplay.c` covers gameplay rules: judgement windows, names and scores, press handling (earliest-note priority, lane isolation, chords, ignored presses), miss marking with `max_out` draining, combo and max combo, the finish predicate, autoplay over a parsed fixture chart and a constructed chart, and reset on `gameplay_init`.
 - `tests/host/test_wav.c` covers the WAV header validator: canonical headers with 44100 and 48000 Hz sample rates, unknown chunks and odd-size padding, `fmt ` after `data`, prefix buffers where the data payload extends past the buffer, unsupported formats and format/truncation errors.
 - `tests/host/test_hidpad.c` covers the USB HID dance mat report decoder: the idle report, the four arrow panels, face and menu buttons, the ignored center panel, the HID hat switch, combined presses and ignored axis/vendor bytes.
+- `tests/host/test_storage.c` covers the storage roots and combined scanning: default device root order (`mass:`, `mmce0:`, `mmce1:`), scanning temporary USB and MMCE song trees into one title-sorted list, device-prefixed folder paths, invalid-chart fallback and empty/rootless scans.
 - `tests/test_convert_song.py` covers the song converter: WAV-only songs (48 kHz output), sanitization, overwrite and atomic failure, error cases, and `ffmpeg` conversion. OGG/MP3 and non-conforming WAV tests use `ffmpeg` when it is installed and are skipped otherwise.
 
 ### PCSX2 end-to-end test
@@ -146,7 +156,7 @@ make && make test-e2e
 
 `make test-e2e` uses `.venv/bin/python` when it exists. By default it runs six scenarios in order, each with its own FAT32 USB image and `D2R/TEST.TXT` pointing at a scenario in the game:
 
-- `boot`: logs the module load results and USB state to `D2R/RESULT.TXT`; the test asserts every module loaded (including the embedded `hidpad` driver and the readable `d2rpad:state` device), `boot=ok`, `usb=mounted` and `input_hidpad=ready`.
+- `boot`: logs the module load results, USB state and MMCE presence to `D2R/RESULT.TXT`; the test asserts every module loaded (including the embedded `hidpad` driver and the readable `d2rpad:state` device, `sio2man` and `mmceman`), `boot=ok`, `usb=mounted`, `mmce=missing` (PCSX2 has no MMCE device) and `input_hidpad=ready`.
 - `menu`: generates two fixture songs with sine WAVs and converts them with `tools/convert_song.py` into `D2R/SONGS/Test/`: `Alpha` (Beginner 16 tap notes and Hard 4 tap notes at 120 BPM over a 10 s WAV) and `Beta` (Easy 4 tap notes over a 4 s WAV). The test asserts the song list reports both titles, that an injected Down then Cross opens the difficulty screen for `Beta` (`Easy:2`), that confirming it opens the gameplay screen for `Beta` at `Easy`, and that an injected Start/Select returns to the song list.
 - `empty`: uses a USB image without songs and asserts the game logs the `no_songs` message state.
 - `audio`: uses the same fixture songs, opens `Alpha` from the song list and asserts the game reports `audio=started`, an `audio=clock` position of at least 1.0 s and at most the 10 s `Alpha` duration, `audio=stopped` after Start/Select, and a final song list state.
@@ -163,10 +173,10 @@ Artifacts are kept under `build/e2e/<scenario>/`: `usb.img`, `gamecfg.ini`, `pcs
 Makefile                   PS2SDK build rules and host/e2e test targets
 requirements-dev.txt       Python packages for the PCSX2 e2e tests
 src/ps2/main.c             Entry point and frame loop
-src/ps2/boot.c/.h          IOP reset, embedded modules, USB mount wait
+src/ps2/boot.c/.h          IOP reset, embedded modules (USB/BDM, SIO2/MMCE, HID), media detection
 src/ps2/input.c/.h         libpad polling, USB HID mat polling, button bindings and edge detection
 src/iop/hidpad/            custom IOP USB HID dance mat driver (d2rpad:state)
-src/ps2/storage.c/.h       USB song scan (mass:/D2R/SONGS) and song entries
+src/ps2/storage.c/.h       USB/MMCE song scan (mass:, mmce0:, mmce1:) and combined entries
 src/ps2/app.c/.h           Screen state machine: song list, difficulty list, gameplay, results, messages
 src/ps2/audio.c/.h         audsrv streaming thread and audio-derived song clock
 src/ps2/render.c/.h        gsKit init, tiled backgrounds, arrows and all game screens
@@ -191,6 +201,7 @@ tools/e2e_test.py          PCSX2 end-to-end test runner
 tests/host/test_simfile.c  Host tests for the simfile parser and timing
 tests/host/test_gameplay.c Host tests for judgement, scoring and session rules
 tests/host/test_hidpad.c   Host tests for the USB HID dance mat report decoder
+tests/host/test_storage.c  Host tests for USB/MMCE root scanning and ordering
 tests/host/test_wav.c      Host tests for the WAV header validator
 tests/test_convert_song.py Tests for the song converter
 ```

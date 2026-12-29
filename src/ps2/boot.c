@@ -29,14 +29,22 @@ extern unsigned char usbmass_bd_irx[];
 extern unsigned int size_usbmass_bd_irx;
 extern unsigned char audsrv_irx[];
 extern unsigned int size_audsrv_irx;
+extern unsigned char sio2man_irx[];
+extern unsigned int size_sio2man_irx;
+extern unsigned char mmceman_irx[];
+extern unsigned int size_mmceman_irx;
 
 #define USB_POLL_ATTEMPTS 50
 #define USB_POLL_INTERVAL_US (100 * 1000)
+/* With an MMCE card already present, give a USB drive 2 s to enumerate. */
+#define MMCE_ONLY_USB_GRACE_ATTEMPTS 20
+#define MMCE_PING_CMD 0x1
 
 static struct boot_module_result g_modules[BOOT_MAX_MODULES];
 static int g_module_count;
 static int g_boot_ok;
 static int g_usb_mounted;
+static int g_mmce_mask;
 static char g_status_text[512];
 
 static void record_result(const char *name, int ok, int id, int result)
@@ -79,12 +87,27 @@ static int try_open_dir(const char *path)
     return 1;
 }
 
-static int wait_for_usb(void)
+static int probe_mmce_slot(const char *name)
+{
+    unsigned char arg[1] = {0};
+    unsigned char reply[8];
+    int result;
+
+    result = fileXioDevctl(name, MMCE_PING_CMD, arg, (unsigned int)sizeof(arg),
+                           reply, (unsigned int)sizeof(reply));
+    return result >= 0;
+}
+
+static int wait_for_media(void)
 {
     int attempt;
+
     for (attempt = 0; attempt < USB_POLL_ATTEMPTS; attempt++) {
         if (try_open_dir("mass:/D2R") || try_open_dir("mass:/")) {
             return 1;
+        }
+        if (g_mmce_mask != 0 && attempt >= MMCE_ONLY_USB_GRACE_ATTEMPTS) {
+            break;
         }
         DelayThread(USB_POLL_INTERVAL_US);
     }
@@ -126,6 +149,7 @@ int ps2_boot(void)
     g_module_count = 0;
     g_boot_ok = 1;
     g_usb_mounted = 0;
+    g_mmce_mask = 0;
     g_status_text[0] = '\0';
 
     sceSifInitRpc(0);
@@ -152,14 +176,22 @@ int ps2_boot(void)
     load_embedded("bdmfs_fatfs", bdmfs_fatfs_irx, &size_bdmfs_fatfs_irx, 0, NULL);
     load_embedded("usbmass_bd", usbmass_bd_irx, &size_usbmass_bd_irx, 0, NULL);
 
-    load_rom0("SIO2MAN", "rom0:SIO2MAN");
+    if (load_embedded("sio2man", sio2man_irx, &size_sio2man_irx, 0, NULL) &&
+        load_embedded("mmceman", mmceman_irx, &size_mmceman_irx, 0, NULL)) {
+        if (probe_mmce_slot("mmce0:")) {
+            g_mmce_mask |= 1;
+        }
+        if (probe_mmce_slot("mmce1:")) {
+            g_mmce_mask |= 2;
+        }
+    }
     load_rom0("PADMAN", "rom0:PADMAN");
 
     load_rom0("LIBSD", "rom0:LIBSD");
     load_embedded("audsrv", audsrv_irx, &size_audsrv_irx,
                   (int)sizeof("thpri=39"), "thpri=39");
 
-    g_usb_mounted = wait_for_usb();
+    g_usb_mounted = wait_for_media();
     build_status_text();
     return g_boot_ok ? 0 : -1;
 }
@@ -177,6 +209,19 @@ int boot_ok(void)
 int boot_usb_mounted(void)
 {
     return g_usb_mounted;
+}
+
+int boot_mmce_mounted(void)
+{
+    return g_mmce_mask != 0;
+}
+
+int boot_mmce_slot_mounted(int slot)
+{
+    if (slot < 0 || slot > 1) {
+        return 0;
+    }
+    return (g_mmce_mask & (1 << slot)) != 0;
 }
 
 int boot_module_count(void)

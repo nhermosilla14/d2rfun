@@ -6,7 +6,9 @@
 #include "core/simfile.h"
 #include "ps2/storage.h"
 
-#define STORAGE_SONGS_PATH "mass:/D2R/SONGS"
+static const char *const g_sources[STORAGE_SOURCE_COUNT] = {
+    "mass:", "mmce0:", "mmce1:"
+};
 
 static SongEntry g_songs[STORAGE_MAX_SONGS];
 static int g_count;
@@ -47,15 +49,15 @@ static int has_sm_extension(const char *name)
            lower_char(name[length - 1]) == 'm';
 }
 
-static int build_song_path(char *out, size_t size, const char *pack,
-                           const char *song)
+static int build_song_path(char *out, size_t size, const char *root,
+                           const char *pack, const char *song)
 {
     int written;
 
     if (song == NULL) {
-        written = snprintf(out, size, "%s/%s", STORAGE_SONGS_PATH, pack);
+        written = snprintf(out, size, "%s/D2R/SONGS/%s", root, pack);
     } else {
-        written = snprintf(out, size, "%s/%s/%s", STORAGE_SONGS_PATH, pack, song);
+        written = snprintf(out, size, "%s/D2R/SONGS/%s/%s", root, pack, song);
     }
     return written >= 0 && (size_t)written < size;
 }
@@ -143,7 +145,7 @@ static void add_song(const char *song, const char *sm_name, const char *folder,
     g_count++;
 }
 
-static void scan_song(const char *pack, const char *song)
+static void scan_song(const char *root, const char *pack, const char *song)
 {
     char song_path[STORAGE_FOLDER_LEN];
     char sm_path[STORAGE_FOLDER_LEN];
@@ -154,7 +156,7 @@ static void scan_song(const char *pack, const char *song)
     int found = 0;
     int written;
 
-    if (!build_song_path(song_path, sizeof(song_path), pack, song)) {
+    if (!build_song_path(song_path, sizeof(song_path), root, pack, song)) {
         return;
     }
     dir = opendir(song_path);
@@ -189,13 +191,13 @@ static void scan_song(const char *pack, const char *song)
     }
 }
 
-static void scan_pack(const char *pack)
+static void scan_pack(const char *root, const char *pack)
 {
     char pack_path[STORAGE_FOLDER_LEN];
     DIR *dir;
     struct dirent *entry;
 
-    if (!build_song_path(pack_path, sizeof(pack_path), pack, NULL)) {
+    if (!build_song_path(pack_path, sizeof(pack_path), root, pack, NULL)) {
         return;
     }
     dir = opendir(pack_path);
@@ -206,18 +208,26 @@ static void scan_pack(const char *pack)
         if (entry->d_name[0] == '.') {
             continue;
         }
-        scan_song(pack, entry->d_name);
+        scan_song(root, pack, entry->d_name);
     }
     closedir(dir);
 }
 
-void storage_scan(void)
+static void scan_root(const char *root)
 {
+    char songs_path[STORAGE_FOLDER_LEN];
     DIR *dir;
     struct dirent *entry;
+    int written;
 
-    g_count = 0;
-    dir = opendir(STORAGE_SONGS_PATH);
+    if (!root || root[0] == '\0') {
+        return;
+    }
+    written = snprintf(songs_path, sizeof(songs_path), "%s/D2R/SONGS", root);
+    if (written < 0 || (size_t)written >= sizeof(songs_path)) {
+        return;
+    }
+    dir = opendir(songs_path);
     if (!dir) {
         return;
     }
@@ -225,10 +235,36 @@ void storage_scan(void)
         if (entry->d_name[0] == '.') {
             continue;
         }
-        scan_pack(entry->d_name);
+        scan_pack(root, entry->d_name);
     }
     closedir(dir);
+}
+
+const char *storage_source_root(int index)
+{
+    if (index < 0 || index >= STORAGE_SOURCE_COUNT) {
+        return NULL;
+    }
+    return g_sources[index];
+}
+
+void storage_scan_roots(const char *const *roots, int count)
+{
+    int index;
+
+    g_count = 0;
+    if (!roots || count <= 0) {
+        return;
+    }
+    for (index = 0; index < count && g_count < STORAGE_MAX_SONGS; index++) {
+        scan_root(roots[index]);
+    }
     sort_songs();
+}
+
+void storage_scan(void)
+{
+    storage_scan_roots(g_sources, STORAGE_SOURCE_COUNT);
 }
 
 int storage_count(void)
