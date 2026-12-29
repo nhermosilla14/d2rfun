@@ -8,7 +8,7 @@
  * mat with raw HID reports):
  *
  *   byte 1..3  axes, constant 0x7f on the mat (ignored)
- *   byte 4     axis Y: 0x7f idle, bit 7 (0x80) set by the center panel
+ *   byte 4     axis Y; the center panel sets bit 7 (0x80) but is ignored
  *   byte 5     low nibble 0x0f hat switch (neutral 0x0f); high nibble arrow
  *              panels: 0x10 up, 0x20 down, 0x40 left, 0x80 right
  *   byte 6     buttons: 0x01 triangle, 0x02 square, 0x04 cross(x),
@@ -19,17 +19,13 @@
  * Face buttons, Start and Select follow the PS2 controller bindings:
  * Square = left lane, Cross = down lane + confirm, Triangle = up lane,
  * Circle = right lane + back, Start = confirm/start and Select = back/select
- * so they navigate menus and abort gameplay like the controller. The center
- * panel acts as confirm. Panels report held state only; input_pressed() turns
- * held changes into single fresh presses, so holding a panel never repeats
- * menu actions.
+ * so they navigate menus and abort gameplay like the controller. Panels
+ * report held state only; input_pressed() turns held changes into single
+ * fresh presses, so holding a panel never repeats menu actions.
  *
  * Idle report: 01 7f 7f 7f 7f 0f 00 00 */
-#define HIDPAD_BYTE_Y 4
 #define HIDPAD_BYTE_ARROWS 5
 #define HIDPAD_BYTE_BUTTONS 6
-
-#define HIDPAD_Y_CENTER 0x80
 
 #define HIDPAD_ARROW_UP 0x10
 #define HIDPAD_ARROW_DOWN 0x20
@@ -91,9 +87,6 @@ uint32_t hidpad_decode(const uint8_t raw[HIDPAD_REPORT_SIZE])
     }
     if (arrows & HIDPAD_ARROW_RIGHT) {
         state |= INPUT_RIGHT;
-    }
-    if (raw[HIDPAD_BYTE_Y] & HIDPAD_Y_CENTER) {
-        state |= INPUT_CONFIRM;
     }
 
     buttons = raw[HIDPAD_BYTE_BUTTONS];

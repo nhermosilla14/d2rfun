@@ -90,11 +90,11 @@ static void test_face_and_menu_buttons(void)
     }
 }
 
-static void test_center_panel(void)
+static void test_center_panel_ignored(void)
 {
     uint8_t report[8] = {0x01, 0x7f, 0x7f, 0x7f, 0xff, 0x0f, 0x00, 0x00};
 
-    CHECK(decode_report(report) == INPUT_CONFIRM);
+    CHECK(decode_report(report) == INPUT_NONE);
 }
 
 static void test_hat_switch(void)
@@ -157,7 +157,7 @@ int main(void)
     run_test("idle_report", test_idle_report);
     run_test("arrow_panels", test_arrow_panels);
     run_test("face_and_menu_buttons", test_face_and_menu_buttons);
-    run_test("center_panel", test_center_panel);
+    run_test("center_panel_ignored", test_center_panel_ignored);
     run_test("hat_switch", test_hat_switch);
     run_test("combined_and_ignored_bytes", test_combined_and_ignored_bytes);
     run_test("held_report_is_stable", test_held_report_is_stable);
