@@ -6,7 +6,7 @@ D2R is an open-source dance rhythm game for the PlayStation 2, in the spirit of 
 
 ## Prerequisites
 
-- [ps2dev](https://github.com/ps2dev/ps2dev) toolchain: PS2SDK, the EE/IOP cross compilers, gsKit and ps2client. The prebuilt release tarball works; this project is built against the `ps2dev-ubuntu-latest` release extracted to `~/ps2dev`. The PS2SDK `ports` libraries (`libmad`, `libogg`, `libvorbis`, `libvorbisfile` under `$PS2SDK/ports`) are linked for on-PS2 audio decoding and are included in that release.
+- [ps2dev](https://github.com/ps2dev/ps2dev) toolchain: PS2SDK, the EE/IOP cross compilers, gsKit and ps2client. The prebuilt release tarball works; this project is built against the `ps2dev-ubuntu-latest` release extracted into a local `ps2dev` directory. The PS2SDK `ports` libraries (`libmad`, `libogg`, `libvorbis`, `libvorbisfile` under `$PS2SDK/ports`) are linked for on-PS2 audio decoding and are included in that release.
 - GNU make and a C toolchain on the host.
 - Python 3 to run the song converter and host tests; `ffmpeg` on `PATH` to convert OGG, MP3 or non-conforming WAV audio.
 - PCSX2 (`pcsx2-qt`) to run the ELF on a PC, or a real PS2 running PS2Link (or uLaunchELF for standalone ELFs).
@@ -115,7 +115,7 @@ python3 tools/convert_song.py <song_dir> --out <usb_root> [--pack <pack>] [--nam
 Example:
 
 ```sh
-python3 tools/convert_song.py ~/songs/MySong --out /media/usb --pack "Dance Mix"
+python3 tools/convert_song.py <song_dir> --out <usb_root> --pack "Dance Mix" --name "My Song"
 ```
 
 ## Tests
@@ -181,10 +181,33 @@ Extra scenario names can be passed to `python3 tools/e2e_test.py <scenario>`.
 
 Artifacts are kept under `build/e2e/<scenario>/`: `usb.img`, `gamecfg.ini`, `pcsx2.log` and `pcsx2.out` (the `menu`, `audio`, `play` and `difficulty` scenarios also keep their generated `src/` and `staging/` fixtures).
 
+## Continuous integration and releases
+
+GitHub Actions builds and tests the game in `.github/workflows/ci.yml`:
+
+- Pushes to `main`, pull requests targeting `main`, and manual `workflow_dispatch` runs
+  execute the host tests (`make test`, with `ffmpeg` installed so the MP3/OGG converter
+  tests run), build `d2r.elf` against the ps2dev `ubuntu-latest` toolchain, and upload the
+  ELF as the `d2r-elf` workflow artifact.
+- Pushing a version tag matching `v*` also creates a GitHub Release for that tag after the
+  build and tests pass. The release attaches a stripped `d2r.elf` (~3.2 MB) and
+  `SHA256SUMS`; an existing release for the tag is updated in place.
+
+To publish a release from the `d2rfun` repository (`origin`):
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+The release runs automatically from the tag; no local build is required. PCSX2 end-to-end
+tests are not part of the GitHub workflow and are still run locally with `make test-e2e`.
+
 ## Project layout
 
 ```
 Makefile                   PS2SDK build rules and host/e2e test targets
+.github/workflows/ci.yml   GitHub Actions build/test and tag-driven ELF release workflow
 requirements-dev.txt       Python packages for the PCSX2 e2e tests
 src/ps2/main.c             Entry point and frame loop
 src/ps2/boot.c/.h          IOP reset, embedded modules (USB/BDM, SIO2/MMCE, HID), media detection
