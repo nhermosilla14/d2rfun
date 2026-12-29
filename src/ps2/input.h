@@ -15,4 +15,7 @@ uint32_t input_state(void);
 /* Semantic bits pressed since the previous poll. */
 uint32_t input_pressed(void);
 
+/* Non-zero when the USB HID mat character device is open and readable. */
+int input_hidpad_ready(void);
+
 #endif

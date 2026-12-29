@@ -19,6 +19,8 @@ extern unsigned char fileXio_irx[];
 extern unsigned int size_fileXio_irx;
 extern unsigned char usbd_irx[];
 extern unsigned int size_usbd_irx;
+extern unsigned char d2r_hidpad_irx[];
+extern unsigned int size_d2r_hidpad_irx;
 extern unsigned char bdm_irx[];
 extern unsigned int size_bdm_irx;
 extern unsigned char bdmfs_fatfs_irx[];
@@ -145,6 +147,7 @@ int ps2_boot(void)
     record_result("fileXioInit", filexio_result == 0, filexio_result, 0);
 
     load_embedded("usbd", usbd_irx, &size_usbd_irx, 0, NULL);
+    load_embedded("hidpad", d2r_hidpad_irx, &size_d2r_hidpad_irx, 0, NULL);
     load_embedded("bdm", bdm_irx, &size_bdm_irx, 0, NULL);
     load_embedded("bdmfs_fatfs", bdmfs_fatfs_irx, &size_bdmfs_fatfs_irx, 0, NULL);
     load_embedded("usbmass_bd", usbmass_bd_irx, &size_usbmass_bd_irx, 0, NULL);

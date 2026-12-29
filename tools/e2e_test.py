@@ -42,6 +42,7 @@ REQUIRED_BOOT_MODULES = (
     "fileXio",
     "fileXioInit",
     "usbd",
+    "hidpad",
     "bdm",
     "bdmfs_fatfs",
     "usbmass_bd",
@@ -176,6 +177,11 @@ def check_boot(events, _lines):
         failures.append(f"expected boot=ok, got {merged.get('boot')!r}")
     if merged.get("usb") != "mounted":
         failures.append(f"expected usb=mounted, got {merged.get('usb')!r}")
+    if merged.get("input_hidpad") != "ready":
+        failures.append(
+            "expected input_hidpad=ready, got "
+            f"{merged.get('input_hidpad')!r}"
+        )
     modules = {key: value for key, value in merged.items() if key.startswith("mod_")}
     for name in REQUIRED_BOOT_MODULES:
         key = f"mod_{name}"
