@@ -11,7 +11,7 @@
 #define MSG_NO_MEDIA_TITLE "No storage found"
 #define MSG_NO_MEDIA_DETAIL "Connect a USB drive or MMCE card and restart"
 #define MSG_NO_SONGS_TITLE "No songs found"
-#define MSG_NO_SONGS_DETAIL "Add converted songs under D2R/SONGS on the USB drive or MMCE card"
+#define MSG_NO_SONGS_DETAIL "Add StepMania songs under D2R/SONGS on the USB drive or MMCE card"
 #define MSG_AUDIO_ERROR_TITLE "Audio error"
 #define MSG_SONG_ERROR_TITLE "Song error"
 #define MSG_SONG_ERROR_DETAIL "Cannot load song chart"
