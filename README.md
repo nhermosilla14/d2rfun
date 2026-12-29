@@ -31,8 +31,8 @@ make clean    # removes build output
 ## Run
 
 `d2r.elf` is self-contained: the IOP modules it needs (`iomanX`, `fileXio`, the USB
-mass-storage stack, ps2sdk `sio2man` + `mmceman` for MMCE cards, `audsrv` and the built-in
-`d2r_hidpad` USB dance mat driver) are embedded at build time, so no files next to the ELF are
+mass-storage stack, ps2sdk `sio2man` + `padman` + `mmceman` for pads and MMCE cards,
+`audsrv` and the built-in `d2r_hidpad` USB dance mat driver) are embedded at build time, so no files next to the ELF are
 required. At boot the game resets the IOP, loads the module stack and looks for storage on
 USB (`mass:`) and in either memory-card slot using an MMCE device (`mmce0:`/`mmce1:`).
 

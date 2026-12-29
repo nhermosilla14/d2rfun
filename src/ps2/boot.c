@@ -33,6 +33,8 @@ extern unsigned char sio2man_irx[];
 extern unsigned int size_sio2man_irx;
 extern unsigned char mmceman_irx[];
 extern unsigned int size_mmceman_irx;
+extern unsigned char padman_irx[];
+extern unsigned int size_padman_irx;
 
 #define USB_POLL_ATTEMPTS 50
 #define USB_POLL_INTERVAL_US (100 * 1000)
@@ -185,7 +187,7 @@ int ps2_boot(void)
             g_mmce_mask |= 2;
         }
     }
-    load_rom0("PADMAN", "rom0:PADMAN");
+    load_embedded("padman", padman_irx, &size_padman_irx, 0, NULL);
 
     load_rom0("LIBSD", "rom0:LIBSD");
     load_embedded("audsrv", audsrv_irx, &size_audsrv_irx,

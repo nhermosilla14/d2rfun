@@ -7,8 +7,8 @@
 
 #include "ps2/texupload.h"
 
-/* Max GIF image qwords per strip. */
-#define UPLOAD_CHUNK_QWORDS 8192
+/* Max GIF image qwords per IMAGE packet (GIF NLOOP is 15 bits). */
+#define UPLOAD_PACKET_QWORDS 0x7fff
 #define UPLOAD_CHAIN_U64 1536
 
 static u64 g_chain[UPLOAD_CHAIN_U64] __attribute__((aligned(64)));
@@ -34,32 +34,30 @@ static u64 *append_packed1(u64 *p, u64 value)
     return p;
 }
 
-static u64 *append_strip(u64 *p, GSTEXTURE *tex, const u8 *pixels, int dst_y,
-                         int rows)
+static u64 *append_preamble(u64 *p, GSTEXTURE *tex)
 {
-    int bpp = tex->PSM == GS_PSM_CT32 ? 4 : 2;
-    int qwc = (int)tex->Width * rows * bpp / 16;
-
-    /* Preamble: 4 GS registers (BITBLTBUF, TRXPOS, TRXREG, TRXDIR). */
     *p++ = DMA_TAG(5, 0, DMA_CNT, 0, 0, 0);
     *p++ = 0;
     *p++ = GIF_TAG(4, 0, 0, 0, GSKIT_GIF_FLG_PACKED, 1);
     *p++ = GIF_AD;
     *p++ = GS_SETREG_BITBLTBUF(0, 0, 0, tex->Vram / 256, tex->TBW, tex->PSM);
     *p++ = GS_BITBLTBUF;
-    *p++ = GS_SETREG_TRXPOS(0, 0, 0, dst_y, 0);
+    *p++ = GS_SETREG_TRXPOS(0, 0, 0, 0, 0);
     *p++ = GS_TRXPOS;
-    *p++ = GS_SETREG_TRXREG((u32)tex->Width, (u32)rows);
+    *p++ = GS_SETREG_TRXREG((u32)tex->Width, (u32)tex->Height);
     *p++ = GS_TRXREG;
     *p++ = GS_SETREG_TRXDIR(0);
     *p++ = GS_TRXDIR;
+    return p;
+}
 
-    /* Image data. */
+static u64 *append_image_chunk(u64 *p, const u8 *pixels, int qwc)
+{
     *p++ = DMA_TAG(1, 0, DMA_CNT, 0, 0, 0);
     *p++ = 0;
     *p++ = GIF_TAG(qwc, 0, 0, 0, GSKIT_GIF_FLG_IMAGE, 0);
     *p++ = 0;
-    *p++ = DMA_TAG(qwc, 1, DMA_REF, 0, (u32)pixels, 0);
+    *p++ = DMA_TAG(qwc, 0, DMA_REF, 0, (u32)pixels, 0);
     *p++ = 0;
     return p;
 }
@@ -77,38 +75,33 @@ void ps2_texture_upload_batch(GSTEXTURE *const *textures, int count)
     for (i = 0; i < count; i++) {
         GSTEXTURE *tex = textures[i];
         const u8 *pixels;
-        int bytes_per_row;
-        int rows_per_strip;
-        int y = 0;
+        int bpp;
+        int total_qwords;
+        int offset = 0;
 
         if (!tex || !tex->Mem || tex->Width == 0 || tex->Height == 0) {
             continue;
         }
         setup_tbw(tex);
+        p = append_preamble(p, tex);
         pixels = (const u8 *)tex->Mem;
-        bytes_per_row = (int)tex->Width * (tex->PSM == GS_PSM_CT32 ? 4 : 2);
-        rows_per_strip = (UPLOAD_CHUNK_QWORDS * 16) / bytes_per_row;
-        rows_per_strip &= ~7;
-        if (rows_per_strip < 8) {
-            rows_per_strip = 8;
-        }
-        while (y < (int)tex->Height) {
-            int rows = rows_per_strip;
+        bpp = tex->PSM == GS_PSM_CT32 ? 4 : 2;
+        total_qwords = tex->Width * tex->Height * bpp / 16;
+        while (offset < total_qwords) {
+            int qwc = total_qwords - offset;
 
-            if (y + rows > (int)tex->Height) {
-                rows = (int)tex->Height - y;
+            if (qwc > UPLOAD_PACKET_QWORDS) {
+                qwc = UPLOAD_PACKET_QWORDS;
             }
-            p = append_strip(p, tex, pixels + (size_t)y * (size_t)bytes_per_row,
-                             y, rows);
-            y += rows;
+            p = append_image_chunk(p, pixels + (size_t)offset * 16u, qwc);
+            offset += qwc;
         }
         p = append_packed1(p, GS_TEXFLUSH);
     }
     *p++ = DMA_TAG(0, 0, DMA_END, 0, 0, 0);
     *p++ = 0;
-    chain_qwords = (u32)((p - g_chain) / 2) + 4;
+    chain_qwords = (u32)((p - g_chain) / 2);
     dmaKit_wait_fast();
-    FlushCache(0);
     dmaKit_send_chain(DMA_CHANNEL_GIF, g_chain, chain_qwords);
     dmaKit_wait_fast();
 }

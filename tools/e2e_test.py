@@ -53,7 +53,7 @@ REQUIRED_BOOT_MODULES = (
     "usbmass_bd",
     "sio2man",
     "mmceman",
-    "PADMAN",
+    "padman",
     "LIBSD",
     "audsrv",
 )

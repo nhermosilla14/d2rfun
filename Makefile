@@ -1,6 +1,6 @@
 EE_BIN  = d2r.elf
 
-IRX_MODULES = iomanX fileXio usbd bdm bdmfs_fatfs usbmass_bd audsrv sio2man mmceman
+IRX_MODULES = iomanX fileXio usbd bdm bdmfs_fatfs usbmass_bd audsrv sio2man mmceman padman
 IRX_DIR = $(PS2SDK)/iop/irx
 GEN_DIR = build/gen
 HIDPAD_DIR = src/iop/hidpad
