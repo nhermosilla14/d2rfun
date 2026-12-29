@@ -39,7 +39,7 @@ USB (`mass:`) and in either memory-card slot using an MMCE device (`mmce0:`/`mmc
 Songs can live on a USB drive and/or an MMCE SD card; the game scans
 `mass:/D2R/SONGS/<pack>/<song>/`, `mmce0:/D2R/SONGS/<pack>/<song>/` and
 `mmce1:/D2R/SONGS/<pack>/<song>/` and combines every song with a `.sm` file into one list,
-sorted by title (up to 64 songs across all sources). Each song plays from the device it was
+sorted by title (up to 1024 songs across all sources). Each song plays from the device it was
 found on. An MMCE device in the first memory-card slot is `mmce0:`; the second slot is
 `mmce1:`. MMCE and MX4SIO share the memory-card bus, so only one of them can be used at a time;
 MX4SIO itself is not supported. Put the `D2R` folder from the converter at the root of the USB

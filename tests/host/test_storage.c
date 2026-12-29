@@ -222,10 +222,44 @@ static void test_combined_root_scan(void)
     remove_tree(base);
 }
 
+static void test_large_combined_library(void)
+{
+    char base[] = "/tmp/d2r-storage-XXXXXX";
+    char usb[256];
+    const char *roots[1];
+    int i;
+
+    if (!mkdtemp(base)) {
+        CHECK(0);
+        return;
+    }
+    snprintf(usb, sizeof(usb), "%s/usb", base);
+    for (i = 0; i < 80; i++) {
+        char song[32];
+        char title[32];
+
+        snprintf(song, sizeof(song), "Song%02d", i);
+        snprintf(title, sizeof(title), "Track %02d", i);
+        CHECK(write_song(usb, "Many", song, title, "Artist", "audio.wav"));
+    }
+    roots[0] = usb;
+    storage_scan_roots(roots, 1);
+    CHECK(storage_count() == 80);
+    CHECK(storage_song(0) != NULL &&
+          strcmp(storage_song(0)->title, "Track 00") == 0);
+    CHECK(storage_song(79) != NULL &&
+          strcmp(storage_song(79)->title, "Track 79") == 0);
+    CHECK(storage_song(79) != NULL &&
+          strstr(storage_song(79)->folder, "/usb/D2R/SONGS/Many/Song79") != NULL);
+    CHECK(storage_song(80) == NULL);
+    remove_tree(base);
+}
+
 int main(void)
 {
     run_test("default_roots", test_default_roots);
     run_test("combined_root_scan", test_combined_root_scan);
+    run_test("large_combined_library", test_large_combined_library);
 
     printf("%d tests run, %d failures\n", tests_run, failures);
     return failures ? 1 : 0;

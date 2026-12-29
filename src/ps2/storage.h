@@ -3,7 +3,7 @@
 
 #include "core/simfile.h"
 
-#define STORAGE_MAX_SONGS 64
+#define STORAGE_MAX_SONGS 1024
 #define STORAGE_FOLDER_LEN 256
 #define STORAGE_SM_NAME_LEN 64
 #define STORAGE_SOURCE_COUNT 3
