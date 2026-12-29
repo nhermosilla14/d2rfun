@@ -26,8 +26,8 @@ DONE_TIMEOUT = 120.0
 POLL_INTERVAL = 0.1
 STOP_TIMEOUT = 5.0
 DEFAULT_SCENARIOS = (
-    "boot", "menu", "empty", "audio", "play", "difficulty", "direct", "pause",
-    "library", "packs",
+    "boot", "menu", "empty", "audio", "play", "failure", "difficulty", "direct",
+    "pause", "library", "packs",
 )
 ALPHA_DURATION = 10.0
 BETA_DURATION = 4.0
@@ -172,6 +172,10 @@ def prepare_audio(scenario_dir):
 
 def prepare_play(scenario_dir):
     return prepare_songs(scenario_dir, "play")
+
+
+def prepare_failure(scenario_dir):
+    return prepare_songs(scenario_dir, "failure")
 
 
 def prepare_difficulty(scenario_dir):
@@ -539,6 +543,51 @@ def check_play(events, _lines):
     return failures
 
 
+def check_failure(events, _lines):
+    failures = []
+    if len(events) != 5:
+        failures.append(f"expected 5 events, got {len(events)}")
+        return failures
+    expected_screens = [
+        "songlist", "difficulty", "gameplay", "failure", "songlist",
+    ]
+    for index, expected in enumerate(expected_screens):
+        actual = events[index].get("screen")
+        if actual != expected:
+            failures.append(
+                f"event {index}: expected screen={expected}, got {actual!r}"
+            )
+
+    if events[0].get("songs") != "2" or events[0].get("titles") != "Alpha|Beta":
+        failures.append(
+            "songlist event: expected songs=2 titles=Alpha|Beta, got "
+            f"songs={events[0].get('songs')!r} "
+            f"titles={events[0].get('titles')!r}"
+        )
+    if events[1].get("song") != "Alpha":
+        failures.append(
+            f"difficulty event: expected song=Alpha, got {events[1].get('song')!r}"
+        )
+    if events[2].get("song") != "Alpha":
+        failures.append(
+            f"gameplay event: expected song=Alpha, got {events[2].get('song')!r}"
+        )
+    failure = events[3]
+    expected = {
+        "song": "Alpha",
+        "score": "0",
+        "max_combo": "0",
+        "gauge": "0",
+    }
+    for key, value in expected.items():
+        if failure.get(key) != value:
+            failures.append(
+                f"failure event: expected {key}={value}, got "
+                f"{failure.get(key)!r}"
+            )
+    return failures
+
+
 def check_difficulty(events, _lines):
     failures = []
     if len(events) != 6:
@@ -775,6 +824,7 @@ SCENARIOS = {
     "empty": {"prepare": prepare_empty, "check": check_empty},
     "audio": {"prepare": prepare_audio, "check": check_audio},
     "play": {"prepare": prepare_play, "check": check_play},
+    "failure": {"prepare": prepare_failure, "check": check_failure},
     "difficulty": {"prepare": prepare_difficulty, "check": check_difficulty},
     "direct": {"prepare": prepare_direct, "check": check_direct},
     "direct_mp3": {"prepare": prepare_direct_mp3, "check": check_direct},

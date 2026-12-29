@@ -78,6 +78,13 @@ static void test_judgement_rules_table(void)
     CHECK(JUDGEMENT_RULES[JUDGE_GOOD].score_value == 200);
     CHECK(JUDGEMENT_RULES[JUDGE_BOO].score_value == 50);
     CHECK(JUDGEMENT_RULES[JUDGE_MISS].score_value == 0);
+
+    CHECK(JUDGEMENT_RULES[JUDGE_MARVELOUS].gauge_delta == 40);
+    CHECK(JUDGEMENT_RULES[JUDGE_PERFECT].gauge_delta == 30);
+    CHECK(JUDGEMENT_RULES[JUDGE_GREAT].gauge_delta == 20);
+    CHECK(JUDGEMENT_RULES[JUDGE_GOOD].gauge_delta == 10);
+    CHECK(JUDGEMENT_RULES[JUDGE_BOO].gauge_delta == -30);
+    CHECK(JUDGEMENT_RULES[JUDGE_MISS].gauge_delta == -80);
 }
 
 static void test_judgement_for_error_boundaries(void)
@@ -430,6 +437,81 @@ static void test_combo_score_and_max_combo(void)
               gp.counts[JUDGE_BOO] + gp.counts[JUDGE_MISS] == 7);
 }
 
+static void test_dance_gauge_and_failure(void)
+{
+    const float times[] = { 0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f };
+    const uint8_t lanes[] = { 0, 0, 0, 0, 0, 0 };
+    make_chart(times, lanes, 6);
+    gameplay_init(&gp, &chart);
+    CHECK(gp.gauge == GAMEPLAY_GAUGE_START);
+    CHECK(gp.failed == 0);
+    CHECK(gameplay_failed(&gp) == 0);
+    CHECK(gameplay_failed(NULL) == 0);
+
+    CHECK(gameplay_press(&gp, &chart, 0, 0.0f) == JUDGE_MARVELOUS);
+    CHECK(gp.gauge == 540);
+    CHECK(gameplay_press(&gp, &chart, 0, 1.03f) == JUDGE_PERFECT);
+    CHECK(gp.gauge == 570);
+    CHECK(gameplay_press(&gp, &chart, 0, 2.07f) == JUDGE_GREAT);
+    CHECK(gp.gauge == 590);
+    CHECK(gameplay_press(&gp, &chart, 0, 2.88f) == JUDGE_GOOD);
+    CHECK(gp.gauge == 600);
+    CHECK(gameplay_press(&gp, &chart, 0, 4.17f) == JUDGE_BOO);
+    CHECK(gp.gauge == 570);
+    CHECK(gameplay_advance(&gp, &chart, 5.3f, events, 8) == 1);
+    CHECK(gp.gauge == 490);
+    CHECK(gp.failed == 0);
+    CHECK(gameplay_failed(&gp) == 0);
+
+    /* Good hits clamp at the maximum gauge value. */
+    {
+        const float many_times[] = {
+            0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f,
+            8.0f, 9.0f, 10.0f, 11.0f, 12.0f, 13.0f, 14.0f
+        };
+        const uint8_t many_lanes[] = {
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        };
+        make_chart(many_times, many_lanes, 15);
+    }
+    gameplay_init(&gp, &chart);
+    for (int i = 0; i < 15; i++) {
+        CHECK(gameplay_press(&gp, &chart, 0, (float)i) == JUDGE_MARVELOUS);
+    }
+    CHECK(gp.gauge == GAMEPLAY_GAUGE_MAX);
+    CHECK(gp.failed == 0);
+    CHECK(gameplay_failed(&gp) == 0);
+
+    /* Seven consecutive misses from the start value empty the gauge. */
+    const float miss_times[] = {
+        0.0f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f
+    };
+    const uint8_t miss_lanes[] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    };
+    make_chart(miss_times, miss_lanes, 10);
+    gameplay_init(&gp, &chart);
+    CHECK(gameplay_advance(&gp, &chart, 10.0f, events, 8) == 7);
+    CHECK(gp.gauge == 0);
+    CHECK(gp.failed == 1);
+    CHECK(gp.finished == 1);
+    CHECK(gameplay_failed(&gp) == 1);
+    CHECK(gp.counts[JUDGE_MISS] == 7);
+    CHECK(gp.notes_judged == 7);
+    CHECK(gameplay_check_finished(&gp, &chart, 0.0f, 0) == 1);
+    /* No more judgements or misses are processed after failure. */
+    CHECK(gameplay_press(&gp, &chart, 0, 7.0f) == -1);
+    CHECK(gameplay_advance(&gp, &chart, 100.0f, events, 8) == 0);
+    CHECK(gp.notes_judged == 7);
+
+    /* Restarting resets the gauge and clears the failure. */
+    gameplay_init(&gp, &chart);
+    CHECK(gp.gauge == GAMEPLAY_GAUGE_START);
+    CHECK(gp.failed == 0);
+    CHECK(gp.finished == 0);
+    CHECK(gameplay_failed(&gp) == 0);
+}
+
 static void test_finish_predicate(void)
 {
     const float times[] = { 1.0f, 3.0f };
@@ -699,6 +781,7 @@ int main(void)
     run_test("advance_miss_boundary", test_advance_miss_boundary);
     run_test("advance_cap_and_drain", test_advance_cap_and_drain);
     run_test("combo_score_and_max_combo", test_combo_score_and_max_combo);
+    run_test("dance_gauge_and_failure", test_dance_gauge_and_failure);
     run_test("finish_predicate", test_finish_predicate);
     run_test("init_resets_state", test_init_resets_state);
     run_test("null_and_invalid_guards", test_null_and_invalid_guards);

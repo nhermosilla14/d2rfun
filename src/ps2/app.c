@@ -277,7 +277,10 @@ static void update_gameplay(uint32_t pressed)
             g_lane_flash[events[i].lane] = events[i].judgement_time;
         }
     }
-    if (pressed & INPUT_SELECT) {
+    if (gameplay_failed(&g_gameplay)) {
+        audio_stop();
+        g_state = APP_FAILED;
+    } else if (pressed & INPUT_SELECT) {
         exit_to_song_list();
     } else if (pressed & INPUT_START) {
         pause_gameplay();
@@ -365,6 +368,7 @@ void app_update(uint32_t pressed, uint32_t held)
         }
         break;
     case APP_RESULTS:
+    case APP_FAILED:
         if (pressed & (INPUT_CONFIRM | INPUT_BACK)) {
             g_state = APP_SONG_LIST;
         }
@@ -407,7 +411,7 @@ const char *app_current_pack_title(void)
 const SongEntry *app_current_song(void)
 {
     if (g_state != APP_DIFFICULTY && g_state != APP_GAMEPLAY &&
-        g_state != APP_RESULTS) {
+        g_state != APP_RESULTS && g_state != APP_FAILED) {
         return NULL;
     }
     return storage_song(g_playing_song);

@@ -40,8 +40,8 @@ void render_song_list(int count, int selected, const char *pack_title);
 void render_difficulty(const char *title, const Chart *charts, int count,
                        int selected);
 
-/* Gameplay: HUD background, title/score/progress, receptors, scrolling notes,
- * combo, judgement flash and footer hints. */
+/* Gameplay: HUD background, title/score/dance gauge, receptors, scrolling
+ * notes, combo, judgement flash and footer hints. */
 void render_gameplay(const char *title, const Chart *chart, const Gameplay *play,
                      float now, uint32_t held, const float *lane_flash);
 
@@ -50,6 +50,10 @@ void render_pause_menu(int selected);
 
 /* Results: plaque, song info, score, max combo and judgement counts. */
 void render_results(const char *title, const Chart *chart, const Gameplay *play);
+
+/* Failure screen shown when the dance gauge reaches zero: red plaque, song
+ * info, score and footer hint. */
+void render_failure(const char *title, const Chart *chart, const Gameplay *play);
 
 /* Centered message screen with a title plaque and wrapped detail text over the
  * menu background. show_continue draws the dismiss hint when songs can be

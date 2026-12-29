@@ -9,6 +9,11 @@
  * or this many seconds have passed since the last note. */
 #define GAMEPLAY_END_GRACE_SEC 2.5f
 
+/* Dance gauge units (0..GAMEPLAY_GAUGE_MAX, i.e. 0..100%). A good hit raises
+ * it up to the cap; a Boo or Miss lowers it. Reaching 0 fails the song. */
+#define GAMEPLAY_GAUGE_MAX 1000
+#define GAMEPLAY_GAUGE_START 500
+
 typedef enum {
     JUDGE_MARVELOUS = 0,
     JUDGE_PERFECT,
@@ -20,16 +25,20 @@ typedef enum {
 } Judgement;
 
 /* window is the inclusive upper bound of the absolute timing error in
- * seconds; score_value is added to the score for this judgement. */
+ * seconds; score_value is added to the score and gauge_delta to the dance
+ * gauge for this judgement. */
 typedef struct {
     float window;
     int score_value;
+    int gauge_delta;
 } JudgementRule;
 
 extern const JudgementRule JUDGEMENT_RULES[JUDGE_COUNT];
 
 typedef struct {
     int score;
+    int gauge;
+    int failed;
     int combo;
     int max_combo;
     int counts[JUDGE_COUNT];
@@ -63,8 +72,9 @@ int judgement_for_error(float error);
  * judgement index is out of range. */
 const char *judgement_name(int judgement);
 
-/* Resets the gameplay counters and marks every note of chart as unjudged.
- * chart may be NULL (empty session). */
+/* Resets the gameplay counters, sets the dance gauge to
+ * GAMEPLAY_GAUGE_START and marks every note of chart as unjudged. chart may
+ * be NULL (empty session). */
 void gameplay_init(Gameplay *g, Chart *chart);
 
 /* Judges a press in lane at song time now.
@@ -75,16 +85,23 @@ void gameplay_init(Gameplay *g, Chart *chart);
  * for |now - note.time|, the score gains that judgement's score value, combo
  * increments for Marvelous..Boo and resets to 0 on Miss, max_combo tracks the
  * highest combo, the counts and notes_judged advance, last_judgement_time is
- * set to now and the judgement index is returned. Other lanes are untouched. */
+ * set to now and the judgement index is returned. The dance gauge changes by
+ * the rule's gauge_delta (clamped to 0..GAMEPLAY_GAUGE_MAX); if it reaches 0
+ * the session fails (failed and finished become 1). Other lanes are
+ * untouched. Presses on a failed session are ignored (-1). */
 int gameplay_press(Gameplay *g, Chart *chart, int lane, float now);
 
 /* Marks as Miss every unjudged note whose time is strictly more than 0.180f
  * before now and writes the events oldest first. At most max_out misses are
  * processed per call; the caller drains by calling again until it returns 0.
  * When out is NULL or max_out <= 0 nothing is processed and 0 is returned.
- * Returns the number of events written. */
+ * Returns the number of events written. Stops early once the dance gauge
+ * reaches zero (failed); no misses are processed on a failed session. */
 int gameplay_advance(Gameplay *g, Chart *chart, float now, JudgementEvent *out,
                      int max_out);
+
+/* Whether the dance gauge reached zero, ending the session early. */
+int gameplay_failed(const Gameplay *g);
 
 /* Whether every note of the session has been judged (true for an empty
  * chart). */

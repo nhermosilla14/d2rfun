@@ -54,6 +54,7 @@ With any prepared storage holding at least one playable song, the game opens a p
 - The difficulty screen lists every `dance-single` chart with its difficulty name and level meter (Beginner, Easy, Medium, Hard, Challenge, Edit, sorted in that order; unknown or missing difficulty names appear after them, with missing shown as "Normal"). Up/Down chooses a difficulty, Cross (or Start) starts that chart, and Circle (or Select) returns to the song list. Every song shows this step, even single-chart songs.
 - Confirming a difficulty streams the song audio named by `#MUSIC` from the song folder and opens the gameplay screen. Original StepMania song folders work directly: MP3, OGG Vorbis and PCM WAV (16-bit stereo, 44.1 or 48 kHz) are decoded on the PS2 in the audio reader thread, resampled to 48 kHz when needed, and streamed through a 1 MiB PCM ring buffer (`src/ps2/audio.c`, `src/ps2/audiodecode.c`). No WAV conversion is required and no files are written next to the songs. Four arrow lanes with direction-shaped arrows (left, down, up, right) scroll that chart's notes toward the receptors at the top of the screen, synced to the audio playback position.
 - Hit each arrow when it reaches its receptor using the d-pad or the face buttons in the same positions: Square = left, Cross = down, Triangle = up, Circle = right. The timing windows are Marvelous (22.5 ms), Perfect (45 ms), Great (90 ms), Good (135 ms), Boo (180 ms) and Miss (past the window). Non-Miss hits build combo and score; Miss breaks the combo. The HUD shows the song title, score, current combo and a judgement flash, and receptors brighten while their lane is held or recently hit.
+- The bar in the HUD is a dance gauge, not a song timeline: it starts at 50% and rises on hits (more for better timing) up to 100%, while Boos and Misses drain it. The filled slots form a traffic-light gradient from red through yellow to green. If the gauge ever reaches zero, the song stops immediately and a red "FAILED" screen shows the score; otherwise finishing the song shows the results screen.
 - A DragonRise `0079:0011` USB HID dance mat (the common PC/USB dance pad) also works at the same time as the controller: the four foot panels hit the matching lanes, its face buttons mirror the controller bindings, Start confirms (and opens the pause menu in gameplay) and Select/Back returns (and exits to the song list in gameplay). The fifth center panel is not mapped. Holding a panel does not repeat menu moves.
 - Start opens a translucent pause menu over the gameplay screen with Resume, Restart and Exit to the song list. Up/Down choose an option, Cross or Start confirms, and Circle or Select resumes. While paused, audio output and the song clock freeze; Resume continues from the same position, Restart starts the same chart and song from the beginning, and Exit stops audio and returns to the song list. Select during gameplay still quits directly to the song list without showing results.
 - When the song ends (all notes judged and the audio finished), the results screen shows the score, max combo and the count of each judgement. Cross or Circle returns to the song list; starting another song resets all gameplay state.
@@ -129,7 +130,7 @@ make test
 `make test` builds and runs the C core tests under `tests/host/` with the host `cc` and then runs the Python unittest suite.
 
 - `tests/host/test_simfile.c` covers the simfile parser and beat-to-time mapping: metadata, `#MUSIC` basename, offset sign, BPM segments, stops, row counts, chords, skipped symbols, comments and CRLF, difficulty/meter headers, multi-chart parsing with copied metadata and difficulty ordering, chart limits, error codes and fixed limits.
-- `tests/host/test_gameplay.c` covers gameplay rules: judgement windows, names and scores, press handling (earliest-note priority, lane isolation, chords, ignored presses), miss marking with `max_out` draining, combo and max combo, the finish predicate, autoplay over a parsed fixture chart and a constructed chart, and reset on `gameplay_init`.
+- `tests/host/test_gameplay.c` covers gameplay rules: judgement windows, names and scores, press handling (earliest-note priority, lane isolation, chords, ignored presses), miss marking with `max_out` draining, combo and max combo, dance gauge deltas/clamping/failure, the finish predicate, autoplay over a parsed fixture chart and a constructed chart, and reset on `gameplay_init`.
 - `tests/host/test_wav.c` covers the WAV header validator: canonical headers with 44100 and 48000 Hz sample rates, unknown chunks and odd-size padding, `fmt ` after `data`, prefix buffers where the data payload extends past the buffer, unsupported formats and format/truncation errors.
 - `tests/host/test_hidpad.c` covers the USB HID dance mat report decoder: the idle report, the four arrow panels, face and menu buttons, the ignored center panel, the HID hat switch, combined presses and ignored axis/vendor bytes.
 - `tests/host/test_storage.c` covers the storage roots and combined scanning: default device root order (`mass:`, `mmce0:`, `mmce1:`), scanning temporary USB and MMCE song trees into one title-sorted list, device-prefixed folder paths, invalid-chart fallback and empty/rootless scans.
@@ -158,13 +159,14 @@ Build and run:
 make && make test-e2e
 ```
 
-`make test-e2e` uses `.venv/bin/python` when it exists. By default it runs ten scenarios in order, each with its own FAT32 USB image and `D2R/TEST.TXT` pointing at a scenario in the game:
+`make test-e2e` uses `.venv/bin/python` when it exists. By default it runs eleven scenarios in order, each with its own FAT32 USB image and `D2R/TEST.TXT` pointing at a scenario in the game:
 
 - `boot`: logs the module load results, USB state and MMCE presence to `D2R/RESULT.TXT`; the test asserts every module loaded (including the embedded `hidpad` driver and the readable `d2rpad:state` device, `sio2man` and `mmceman`), `boot=ok`, `usb=mounted`, `mmce=missing` (PCSX2 has no MMCE device) and `input_hidpad=ready`.
 - `menu`: generates two fixture songs with sine WAVs and converts them with `tools/convert_song.py` into `D2R/SONGS/Test/`: `Alpha` (Beginner 16 tap notes and Hard 4 tap notes at 120 BPM over a 10 s WAV) and `Beta` (Easy 4 tap notes over a 4 s WAV). The test asserts the song list reports both titles, that an injected Down then Cross opens the difficulty screen for `Beta` (`Easy:2`), that confirming it opens the gameplay screen for `Beta` at `Easy`, and that an injected Start/Select returns to the song list.
 - `empty`: uses a USB image without songs and asserts the game logs the `no_songs` message state.
 - `audio`: uses the same fixture songs, opens `Alpha` from the song list and asserts the game reports `audio=started`, an `audio=clock` position of at least 1.0 s and at most the 10 s `Alpha` duration, `audio=stopped` after Start/Select, and a final song list state.
 - `play`: uses the same fixture songs, opens `Alpha` from the song list with autoplay enabled (it presses each note at its ideal time through the normal judgement path), confirms the default difficulty and asserts the event order: song list with `Alpha|Beta`, difficulty list `Beginner:1|Hard:8`, gameplay for `Alpha` at Beginner (16 notes), results with `score=16000`, `max_combo=16`, `marvelous=16` and all other judgement counts 0, and a final song list after Cross.
+- `failure`: uses the same fixture songs, opens `Alpha` at Beginner without autoplay and lets seven notes miss; the dance gauge reaches zero mid-song, the audio stops and the failure screen logs `screen=failure song=Alpha score=0 max_combo=0 gauge=0`, then Confirm returns to the song list.
 - `difficulty`: uses the same fixture songs, opens `Alpha`, checks the difficulty list `Beginner:1|Hard:8`, injects Back to return to the song list, reopens `Alpha`, selects Hard, confirms and autoplays to results `score=4000`, `max_combo=4`, `marvelous=4`, then returns to the song list.
 - `direct`: stages an unconverted original-style folder (`Alpha.sm` with `#MUSIC:audio.wav`) containing a 44.1 kHz sine WAV and verifies autoplay through gameplay to results (`score=4000`, `max_combo=4`, `marvelous=4`) and back to the song list, exercising streaming decode, resampling and prebuffering.
 - `pause`: autoplays `Alpha`, opens the pause menu with Start, verifies the song clock is frozen while paused, resumes and checks the clock advances, pauses again and selects Restart to check the clock resets near zero, then pauses again and selects Exit to return to the song list.
@@ -179,7 +181,7 @@ python3 tools/e2e_test.py direct_mp3 direct_ogg
 
 Extra scenario names can be passed to `python3 tools/e2e_test.py <scenario>`.
 
-Artifacts are kept under `build/e2e/<scenario>/`: `usb.img`, `gamecfg.ini`, `pcsx2.log` and `pcsx2.out` (the `menu`, `audio`, `play` and `difficulty` scenarios also keep their generated `src/` and `staging/` fixtures).
+Artifacts are kept under `build/e2e/<scenario>/`: `usb.img`, `gamecfg.ini`, `pcsx2.log` and `pcsx2.out` (the `menu`, `audio`, `play`, `failure` and `difficulty` scenarios also keep their generated `src/` and `staging/` fixtures).
 
 ## Continuous integration and releases
 
@@ -215,7 +217,7 @@ src/ps2/boot.c/.h          IOP reset, embedded modules (USB/BDM, SIO2/MMCE, HID)
 src/ps2/input.c/.h         libpad polling, USB HID mat polling, button bindings and edge detection
 src/iop/hidpad/            custom IOP USB HID dance mat driver (d2rpad:state)
 src/ps2/storage.c/.h       USB/MMCE song scan (mass:, mmce0:, mmce1:) and pack grouping/filtering
-src/ps2/app.c/.h           Screen state machine: pack browser, song list, difficulty list, gameplay, results, messages
+src/ps2/app.c/.h           Screen state machine: packs, songs, difficulty, gameplay, results, failure, messages
 src/ps2/audio.c/.h         audsrv streaming threads, resampling/prebuffer and audio-derived song clock
 src/ps2/audiodecode.c/.h   MP3 (libmad), OGG Vorbis and WAV streaming decoders
 src/ps2/render.c/.h        gsKit init, tiled backgrounds, arrows and all game screens
@@ -239,7 +241,7 @@ tools/ps2img.py            FAT32 USB disk image builder/reader
 tools/pine.py              PINE client for reading EE memory from PCSX2
 tools/e2e_test.py          PCSX2 end-to-end test runner
 tests/host/test_simfile.c  Host tests for the simfile parser and timing
-tests/host/test_gameplay.c Host tests for judgement, scoring and session rules
+tests/host/test_gameplay.c Host tests for judgement, scoring, gauge and session rules
 tests/host/test_hidpad.c   Host tests for the USB HID dance mat report decoder
 tests/host/test_storage.c  Host tests for USB/MMCE root scanning, ordering and pack filters
 tests/host/test_resample.c Host tests for the streaming PCM resampler

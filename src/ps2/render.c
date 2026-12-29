@@ -26,8 +26,9 @@
 #define COLOR_SELECT_FILL RENDER_RGBA(12, 38, 130, 0x54)
 #define COLOR_ROW_FILL RENDER_RGBA(8, 10, 34, 0x34)
 #define COLOR_SELECT_BORDER RENDER_RGB(255, 235, 0)
-#define COLOR_PROGRESS RENDER_RGB(45, 240, 65)
-#define COLOR_PROGRESS_HI RENDER_RGB(150, 255, 130)
+#define COLOR_GAUGE_RED RENDER_RGB(255, 48, 48)
+#define COLOR_GAUGE_YELLOW RENDER_RGB(255, 220, 0)
+#define COLOR_GAUGE_GREEN RENDER_RGB(45, 240, 65)
 #define COLOR_RECEPTOR_DIM RENDER_RGB(115, 120, 160)
 
 #define JUDGE_MARVELOUS_COLOR RENDER_RGB(255, 214, 40)
@@ -85,9 +86,9 @@
 #define RESULTS_LINES_Y 282
 #define RESULTS_LINE_STEP 20
 
-/* Progress bar slots measured from the HUD background. */
-#define PROGRESS_SLOT_COUNT 19
-static const unsigned char g_progress_slots[PROGRESS_SLOT_COUNT][2] = {
+/* Dance gauge slots measured from the HUD background. */
+#define GAUGE_SLOT_COUNT 19
+static const unsigned char g_gauge_slots[GAUGE_SLOT_COUNT][2] = {
     {17, 24}, {29, 37}, {42, 49}, {54, 62}, {67, 75}, {80, 87},
     {92, 100}, {105, 113}, {118, 125}, {130, 138}, {143, 150},
     {155, 162}, {167, 175}, {180, 187}, {191, 199}, {204, 213},
@@ -646,27 +647,66 @@ void render_difficulty(const char *title, const Chart *charts, int count,
     draw_footer("UP/DOWN: SELECT   CROSS: PLAY   CIRCLE: BACK");
 }
 
-static void draw_progress(float progress)
+static u32 mix_color(u32 from, u32 to, int amount)
+{
+    int fr = (int)(from & 0xFF);
+    int fg = (int)((from >> 8) & 0xFF);
+    int fb = (int)((from >> 16) & 0xFF);
+    int tr = (int)(to & 0xFF);
+    int tg = (int)((to >> 8) & 0xFF);
+    int tb = (int)((to >> 16) & 0xFF);
+
+    if (amount < 0) {
+        amount = 0;
+    }
+    if (amount > 256) {
+        amount = 256;
+    }
+    return RENDER_RGB(fr + (tr - fr) * amount / 256,
+                      fg + (tg - fg) * amount / 256,
+                      fb + (tb - fb) * amount / 256);
+}
+
+static u32 gauge_color(float position)
+{
+    if (position < 0.0f) {
+        position = 0.0f;
+    }
+    if (position > 1.0f) {
+        position = 1.0f;
+    }
+    if (position <= 0.5f) {
+        return mix_color(COLOR_GAUGE_RED, COLOR_GAUGE_YELLOW,
+                         (int)(position * 2.0f * 256.0f + 0.5f));
+    }
+    return mix_color(COLOR_GAUGE_YELLOW, COLOR_GAUGE_GREEN,
+                     (int)((position - 0.5f) * 2.0f * 256.0f + 0.5f));
+}
+
+static void draw_gauge(float gauge)
 {
     int filled;
     int i;
 
-    if (progress < 0.0f) {
-        progress = 0.0f;
+    if (gauge < 0.0f) {
+        gauge = 0.0f;
     }
-    if (progress > 1.0f) {
-        progress = 1.0f;
+    if (gauge > 1.0f) {
+        gauge = 1.0f;
     }
-    filled = (int)(progress * (float)PROGRESS_SLOT_COUNT + 0.5f);
-    if (filled > PROGRESS_SLOT_COUNT) {
-        filled = PROGRESS_SLOT_COUNT;
+    filled = (int)(gauge * (float)GAUGE_SLOT_COUNT + 0.5f);
+    if (filled > GAUGE_SLOT_COUNT) {
+        filled = GAUGE_SLOT_COUNT;
     }
     for (i = 0; i < filled; i++) {
-        int x0 = g_progress_slots[i][0];
-        int x1 = g_progress_slots[i][1] + 1;
+        int x0 = g_gauge_slots[i][0];
+        int x1 = g_gauge_slots[i][1] + 1;
+        float position = (float)i / (float)(GAUGE_SLOT_COUNT - 1);
+        u32 color = gauge_color(position);
 
-        draw_solid((float)x0, 47.0f, (float)x1, 58.0f, COLOR_PROGRESS);
-        draw_solid((float)x0, 47.0f, (float)x1, 49.0f, COLOR_PROGRESS_HI);
+        draw_solid((float)x0, 47.0f, (float)x1, 58.0f, color);
+        draw_solid((float)x0, 47.0f, (float)x1, 49.0f,
+                   mix_color(color, COLOR_WHITE, 110));
     }
 }
 
@@ -676,27 +716,11 @@ void render_gameplay(const char *title, const Chart *chart, const Gameplay *play
     char title_buf[64];
     char score_buf[24];
     char combo_buf[24];
-    float progress = 0.0f;
     int lane;
     int index;
 
     draw_background(BG_STAGE);
-
-    if (chart && chart->note_count > 0) {
-        float last_note = chart->notes[0].time;
-
-        for (index = 1; index < chart->note_count; index++) {
-            if (chart->notes[index].time > last_note) {
-                last_note = chart->notes[index].time;
-            }
-        }
-        if (last_note > 0.0f) {
-            progress = now / last_note;
-        } else {
-            progress = 1.0f;
-        }
-    }
-    draw_progress(progress);
+    draw_gauge(play ? (float)play->gauge / (float)GAMEPLAY_GAUGE_MAX : 0.0f);
 
     /* HUD labels and dynamic text. */
     font_draw(RENDER_WIDTH / 2, 3, 18, RENDER_RGB(22, 20, 32),
@@ -862,6 +886,42 @@ void render_results(const char *title, const Chart *chart, const Gameplay *play)
                          FONT_ALIGN_CENTER, line);
         y += RESULTS_LINE_STEP;
     }
+    draw_footer("CROSS: CONTINUE");
+}
+
+void render_failure(const char *title, const Chart *chart, const Gameplay *play)
+{
+    char song_title[80];
+    char line[48];
+    char info[48];
+
+    draw_background(BG_MENU);
+    draw_title_plaque("FAILED", 28, JUDGE_MISS_COLOR);
+
+    fit_text(song_title, sizeof(song_title), title ? title : "", 22, 560);
+    draw_text_shadow(RENDER_WIDTH / 2, 141, 22, COLOR_WHITE,
+                     FONT_ALIGN_CENTER, song_title);
+
+    if (chart) {
+        const char *name = chart->difficulty[0] != '\0'
+                               ? chart->difficulty
+                               : "Normal";
+        if (chart->meter > 0) {
+            snprintf(info, sizeof(info), "%s   Lv %d", name, chart->meter);
+        } else {
+            snprintf(info, sizeof(info), "%s", name);
+        }
+        draw_text_shadow(RENDER_WIDTH / 2, 166, 15, COLOR_CYAN,
+                         FONT_ALIGN_CENTER, info);
+    }
+
+    draw_text_shadow(RENDER_WIDTH / 2, 208, 18, COLOR_SOFT,
+                     FONT_ALIGN_CENTER, "SCORE");
+    snprintf(line, sizeof(line), "%05d", play ? play->score : 0);
+    draw_text_outline(RENDER_WIDTH / 2, 236, 38, COLOR_YELLOW,
+                      FONT_ALIGN_CENTER, line);
+    draw_text_shadow(RENDER_WIDTH / 2, 300, 18, JUDGE_MISS_COLOR,
+                     FONT_ALIGN_CENTER, "DANCE GAUGE EMPTY");
     draw_footer("CROSS: CONTINUE");
 }
 

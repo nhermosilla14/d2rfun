@@ -36,6 +36,9 @@ static void render_app(void)
     case APP_RESULTS:
         render_results(app_current_title(), app_chart(), app_gameplay());
         break;
+    case APP_FAILED:
+        render_failure(app_current_title(), app_chart(), app_gameplay());
+        break;
     case APP_MESSAGE:
         render_message(app_message_title(), app_message_detail(),
                        storage_count() > 0);

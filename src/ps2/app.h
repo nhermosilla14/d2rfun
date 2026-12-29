@@ -12,6 +12,7 @@ typedef enum {
     APP_DIFFICULTY,
     APP_GAMEPLAY,
     APP_RESULTS,
+    APP_FAILED,
     APP_MESSAGE
 } AppState;
 

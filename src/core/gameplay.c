@@ -4,12 +4,12 @@
 #include <string.h>
 
 const JudgementRule JUDGEMENT_RULES[JUDGE_COUNT] = {
-    { 0.0225f, 1000 },
-    { 0.045f, 700 },
-    { 0.090f, 400 },
-    { 0.135f, 200 },
-    { 0.180f, 50 },
-    { 0.0f, 0 },
+    { 0.0225f, 1000, 40 },
+    { 0.045f, 700, 30 },
+    { 0.090f, 400, 20 },
+    { 0.135f, 200, 10 },
+    { 0.180f, 50, -30 },
+    { 0.0f, 0, -80 },
 };
 
 static const char *const JUDGEMENT_NAMES[JUDGE_COUNT] = {
@@ -74,6 +74,15 @@ static int apply_judgement(Gameplay *g, Note *note, int judgement, float now)
             g->max_combo = g->combo;
         }
     }
+    g->gauge += JUDGEMENT_RULES[judgement].gauge_delta;
+    if (g->gauge > GAMEPLAY_GAUGE_MAX) {
+        g->gauge = GAMEPLAY_GAUGE_MAX;
+    }
+    if (g->gauge <= 0) {
+        g->gauge = 0;
+        g->failed = 1;
+        g->finished = 1;
+    }
     g->counts[judgement]++;
     g->notes_judged++;
     g->last_judgement = judgement;
@@ -89,6 +98,7 @@ void gameplay_init(Gameplay *g, Chart *chart)
     }
     memset(g, 0, sizeof(*g));
     g->last_judgement = -1;
+    g->gauge = GAMEPLAY_GAUGE_START;
     if (chart == NULL) {
         return;
     }
@@ -101,7 +111,7 @@ void gameplay_init(Gameplay *g, Chart *chart)
 
 int gameplay_press(Gameplay *g, Chart *chart, int lane, float now)
 {
-    if (g == NULL || chart == NULL) {
+    if (g == NULL || chart == NULL || g->failed) {
         return -1;
     }
     if (lane < 0 || lane >= SIM_LANES) {
@@ -155,12 +165,13 @@ static int find_oldest_miss(const Chart *chart, float now, float window)
 int gameplay_advance(Gameplay *g, Chart *chart, float now, JudgementEvent *out,
                      int max_out)
 {
-    if (g == NULL || chart == NULL || out == NULL || max_out <= 0) {
+    if (g == NULL || chart == NULL || out == NULL || max_out <= 0 ||
+        g->failed) {
         return 0;
     }
     float window = JUDGEMENT_RULES[JUDGE_BOO].window;
     int written = 0;
-    while (written < max_out) {
+    while (written < max_out && !g->failed) {
         int index = find_oldest_miss(chart, now, window);
         if (index < 0) {
             break;
@@ -174,6 +185,11 @@ int gameplay_advance(Gameplay *g, Chart *chart, float now, JudgementEvent *out,
         written++;
     }
     return written;
+}
+
+int gameplay_failed(const Gameplay *g)
+{
+    return g != NULL && g->failed;
 }
 
 int gameplay_all_judged(const Gameplay *g)
