@@ -35,6 +35,10 @@
 #define HOLD_BODY_FILL RENDER_RGB(196, 198, 206)
 #define HOLD_BODY_HIGHLIGHT RENDER_RGB(232, 234, 240)
 #define HOLD_BODY_EDGE RENDER_RGB(120, 124, 136)
+#define ROLL_BODY_FILL RENDER_RGB(255, 176, 48)
+#define ROLL_BODY_HIGHLIGHT RENDER_RGB(255, 214, 120)
+#define ROLL_BODY_EDGE RENDER_RGB(150, 88, 20)
+#define ROLL_BODY_BAND RENDER_RGB(126, 70, 14)
 
 #define JUDGE_MARVELOUS_COLOR RENDER_RGB(255, 214, 40)
 #define JUDGE_PERFECT_COLOR RENDER_RGB(120, 242, 255)
@@ -730,13 +734,53 @@ static void draw_solid_clipped(float x1, float y1, float x2, float y2,
     draw_solid(x1, y1, x2, y2, color);
 }
 
-static void draw_hold_body(float center_x, float top, float bottom,
-                           float brightness)
+static void draw_roll_chevrons(float center_x, float top, float bottom,
+                               u32 band_color)
+{
+    float clip_top = top > (float)PLAYFIELD_TOP ? top : (float)PLAYFIELD_TOP;
+    float clip_bottom =
+        bottom < (float)PLAYFIELD_BOTTOM ? bottom : (float)PLAYFIELD_BOTTOM;
+    float max_y = clip_bottom - 9.0f;
+    float y = bottom - 10.0f;
+
+    if (max_y < clip_top || bottom - top < 10.0f) {
+        return;
+    }
+    if (y > max_y) {
+        int steps = (int)((y - max_y) / 20.0f);
+
+        y -= (float)steps * 20.0f;
+        if (y > max_y) {
+            y -= 20.0f;
+        }
+    }
+    for (; y >= clip_top; y -= 20.0f) {
+        draw_solid_clipped(center_x - 15.0f, y, center_x - 9.0f, y + 2.0f,
+                           clip_top, clip_bottom, band_color);
+        draw_solid_clipped(center_x + 9.0f, y, center_x + 15.0f, y + 2.0f,
+                           clip_top, clip_bottom, band_color);
+        draw_solid_clipped(center_x - 11.0f, y + 3.0f, center_x - 5.0f,
+                           y + 5.0f, clip_top, clip_bottom, band_color);
+        draw_solid_clipped(center_x + 5.0f, y + 3.0f, center_x + 11.0f,
+                           y + 5.0f, clip_top, clip_bottom, band_color);
+        draw_solid_clipped(center_x - 5.0f, y + 6.0f, center_x + 5.0f,
+                           y + 8.0f, clip_top, clip_bottom, band_color);
+    }
+}
+
+static void draw_sustain_body(float center_x, float top, float bottom,
+                              float brightness, uint8_t kind)
 {
     static const float cap_widths[3] = { 34.0f, 24.0f, 14.0f };
-    u32 edge = hold_life_color(HOLD_BODY_EDGE, brightness);
-    u32 fill = hold_life_color(HOLD_BODY_FILL, brightness);
-    u32 highlight = hold_life_color(HOLD_BODY_HIGHLIGHT, brightness);
+    int is_roll = kind == NOTE_KIND_ROLL;
+    u32 edge = hold_life_color(is_roll ? ROLL_BODY_EDGE : HOLD_BODY_EDGE,
+                               brightness);
+    u32 fill = hold_life_color(is_roll ? ROLL_BODY_FILL : HOLD_BODY_FILL,
+                               brightness);
+    u32 highlight =
+        hold_life_color(is_roll ? ROLL_BODY_HIGHLIGHT : HOLD_BODY_HIGHLIGHT,
+                        brightness);
+    u32 band = hold_life_color(ROLL_BODY_BAND, brightness);
     float left = center_x - HOLD_BODY_WIDTH * 0.5f;
     float right = center_x + HOLD_BODY_WIDTH * 0.5f;
     float cap_height;
@@ -763,6 +807,9 @@ static void draw_hold_body(float center_x, float top, float bottom,
                                HOLD_BODY_HIGHLIGHT_WIDTH * 2.0f,
                            body_bottom, (float)PLAYFIELD_TOP,
                            (float)PLAYFIELD_BOTTOM, highlight);
+        if (is_roll) {
+            draw_roll_chevrons(center_x, top, body_bottom, band);
+        }
     }
     for (int i = 0; i < 3; i++) {
         float y0 = bottom - cap_height +
@@ -916,17 +963,18 @@ void render_gameplay(const char *title, const Chart *chart, const Gameplay *play
                      (note->end_time - timeline) * SCROLL_SPEED;
             switch (note->hold_state) {
             case HOLD_IDLE:
-                draw_hold_body(center_x, head_y, tail_y, 1.0f);
+                draw_sustain_body(center_x, head_y, tail_y, 1.0f, note->kind);
                 break;
             case HOLD_ACTIVE:
-                draw_hold_body(center_x, receptor_center_y, tail_y,
-                               note->life);
+                draw_sustain_body(center_x, receptor_center_y, tail_y,
+                                  note->life, note->kind);
                 break;
             case HOLD_PENDING_MISS:
             case HOLD_LETGO:
             case HOLD_MISSED:
                 brightness = note->life;
-                draw_hold_body(center_x, head_y, tail_y, brightness);
+                draw_sustain_body(center_x, head_y, tail_y, brightness,
+                                  note->kind);
                 break;
             case HOLD_HELD:
             default:

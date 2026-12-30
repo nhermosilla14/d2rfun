@@ -35,7 +35,11 @@ BETA_DURATION = 4.0
 FIXTURE_MEASURE = "1000\n0100\n0010\n0001"
 ALPHA_ROWS = ",\n".join([FIXTURE_MEASURE] * 4)
 BETA_ROWS = FIXTURE_MEASURE
-SUSTAIN_ROWS = "2000\n0000\n0000\n3000\n,\n" + FIXTURE_MEASURE
+SUSTAIN_ROWS = (
+    "2000\n0000\n0000\n3000\n,\n"
+    + FIXTURE_MEASURE
+    + "\n,\n0400\n0000\n0000\n0300"
+)
 ALPHA_CHARTS = (
     ("Beginner", 1, ALPHA_ROWS),
     ("Hard", 8, BETA_ROWS),
@@ -290,7 +294,7 @@ def prepare_sustained(scenario_dir):
         shutil.rmtree(work)
     work.mkdir(parents=True)
     audio_path = work / "audio.wav"
-    write_sine_wav(audio_path, frequency=520.0, duration=5.0, rate=48000)
+    write_sine_wav(audio_path, frequency=520.0, duration=7.0, rate=48000)
     charts = CHART_TEMPLATE.format(
         difficulty="Easy", meter=2, rows=SUSTAIN_ROWS
     )
@@ -981,15 +985,15 @@ def check_sustained(events, _lines):
     expected = {
         "song": "Sustain",
         "score": "100000000",
-        "max_combo": "5",
-        "marvelous": "5",
+        "max_combo": "6",
+        "marvelous": "6",
         "perfect": "0",
         "great": "0",
         "good": "0",
         "boo": "0",
         "miss": "0",
-        "holds": "1",
-        "held": "1",
+        "holds": "2",
+        "held": "2",
         "letgo": "0",
         "missed": "0",
         "full_combo": "1",

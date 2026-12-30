@@ -74,6 +74,15 @@ static void make_hold_chart(const float *times, const float *ends,
     }
 }
 
+static void make_roll_chart(const float *times, const float *ends,
+                            const uint8_t *lanes, int count)
+{
+    make_hold_chart(times, ends, lanes, count);
+    for (int i = 0; i < count; i++) {
+        chart.notes[i].kind = NOTE_KIND_ROLL;
+    }
+}
+
 static void test_judgement_rules_table(void)
 {
     CHECK(JUDGE_MARVELOUS == 0);
@@ -1684,6 +1693,320 @@ static void test_hold_init_resets_state(void)
     CHECK_NEAR(chart.notes[0].life, HOLD_LIFE_MAX, 1e-6f);
 }
 
+static void test_roll_head_decay_while_held_and_let_go(void)
+{
+    const float times[] = { 0.0f };
+    const float ends[] = { 2.0f };
+    const uint8_t lanes[] = { 0 };
+    make_roll_chart(times, ends, lanes, 1);
+    gameplay_init(&gp, &chart);
+    CHECK(gp.notes_total == 1);
+    CHECK(gp.sustained_total == 1);
+    CHECK(gp.scoring_units == 2);
+
+    CHECK(gameplay_press(&gp, &chart, 0, 0.0f) == JUDGE_MARVELOUS);
+    CHECK(chart.notes[0].kind == NOTE_KIND_ROLL);
+    CHECK(chart.notes[0].hold_state == HOLD_ACTIVE);
+    CHECK_NEAR(chart.notes[0].life, HOLD_LIFE_MAX, 1e-6f);
+    CHECK_NEAR(chart.notes[0].offset, 0.0f, 1e-6f);
+    CHECK(gp.score == 33333333);
+    CHECK(gp.scoring_events == 1);
+    CHECK(gp.point_bonus_remaining == 66666667);
+    CHECK(gp.gauge == 508);
+    CHECK(gp.combo == 1);
+    CHECK(gp.max_combo == 1);
+    CHECK(gp.full_combo == 1);
+    CHECK(gp.counts[JUDGE_MARVELOUS] == 1);
+    CHECK(gp.notes_judged == 1);
+
+    CHECK(gameplay_update_holds(&gp, &chart, 0.0f, 1u << 0, hold_events,
+                                8) == 0);
+    CHECK(gameplay_update_holds(&gp, &chart, 0.25f, 1u << 0, hold_events,
+                                8) == 0);
+    CHECK_NEAR(chart.notes[0].life, 0.5f, 1e-5f);
+    CHECK(chart.notes[0].hold_state == HOLD_ACTIVE);
+
+    /* Holding the lane does not sustain a roll; it lets go at 0.5 s. */
+    CHECK(gameplay_update_holds(&gp, &chart, 0.50f, 1u << 0, hold_events,
+                                8) == 1);
+    CHECK(hold_events[0].lane == 0);
+    CHECK(hold_events[0].outcome == HOLD_OUTCOME_LETGO);
+    CHECK_NEAR(hold_events[0].time, 0.50f, 1e-6f);
+    CHECK(chart.notes[0].hold_state == HOLD_LETGO);
+    CHECK_NEAR(chart.notes[0].life, 0.0f, 1e-6f);
+    CHECK(gp.sustained_letgo == 1);
+    CHECK(gp.sustained_held == 0);
+    CHECK(gp.full_combo == 0);
+    CHECK(gp.combo == 1);
+    CHECK(gp.gauge == 428);
+    CHECK(gp.score == 33333333);
+    CHECK(gp.scoring_events == 2);
+    CHECK(gp.point_bonus_remaining == 1);
+    CHECK(gp.counts[JUDGE_MARVELOUS] == 1);
+    CHECK(gp.notes_judged == 1);
+    CHECK(gameplay_holds_resolved(&gp, &chart) == 1);
+    CHECK(gameplay_update_holds(&gp, &chart, 0.75f, 1u << 0, hold_events,
+                                8) == 0);
+    CHECK(gp.sustained_letgo == 1);
+}
+
+static void test_roll_repress_sustains_to_held(void)
+{
+    const float times[] = { 0.0f };
+    const float ends[] = { 2.0f };
+    const uint8_t lanes[] = { 0 };
+    make_roll_chart(times, ends, lanes, 1);
+    gameplay_init(&gp, &chart);
+    CHECK(gameplay_press(&gp, &chart, 0, 0.0f) == JUDGE_MARVELOUS);
+    CHECK(chart.notes[0].hold_state == HOLD_ACTIVE);
+    CHECK(gp.score == 33333333);
+    CHECK(gp.combo == 1);
+    CHECK(gp.counts[JUDGE_MARVELOUS] == 1);
+    CHECK(gp.notes_judged == 1);
+    CHECK(gp.last_judgement == JUDGE_MARVELOUS);
+
+    CHECK(gameplay_update_holds(&gp, &chart, 0.0f, 0, hold_events, 8) == 0);
+    for (int i = 1; i <= 7; i++) {
+        float t = 0.25f * (float)i;
+
+        CHECK(gameplay_update_holds(&gp, &chart, t, 0, hold_events, 8) == 0);
+        CHECK_NEAR(chart.notes[0].life, 0.5f, 1e-5f);
+        CHECK(chart.notes[0].hold_state == HOLD_ACTIVE);
+
+        /* Roll body presses reset life without judging a note. */
+        CHECK(gameplay_press(&gp, &chart, 0, t) == -1);
+        CHECK_NEAR(chart.notes[0].life, HOLD_LIFE_MAX, 1e-5f);
+        CHECK(gp.counts[JUDGE_MARVELOUS] == 1);
+        CHECK(gp.notes_judged == 1);
+        CHECK(gp.combo == 1);
+        CHECK(gp.score == 33333333);
+        CHECK(gp.scoring_events == 1);
+        CHECK(gp.last_judgement == JUDGE_MARVELOUS);
+        CHECK_NEAR(gp.last_judgement_time, 0.0f, 1e-6f);
+    }
+
+    CHECK(gameplay_update_holds(&gp, &chart, 2.0f, 0, hold_events, 8) == 1);
+    CHECK(hold_events[0].outcome == HOLD_OUTCOME_HELD);
+    CHECK(chart.notes[0].hold_state == HOLD_HELD);
+    CHECK(gp.sustained_held == 1);
+    CHECK(gp.sustained_letgo == 0);
+    CHECK(gp.score == 100000000);
+    CHECK(gp.scoring_events == 2);
+    CHECK(gp.point_bonus_remaining == 0);
+    CHECK(gp.gauge == 516);
+    CHECK(gp.combo == 1);
+    CHECK(gp.max_combo == 1);
+    CHECK(gp.full_combo == 1);
+    CHECK(gp.counts[JUDGE_MARVELOUS] == 1);
+    CHECK(gp.notes_judged == 1);
+    CHECK(gameplay_holds_resolved(&gp, &chart) == 1);
+}
+
+static void test_roll_missed_outcome_and_finish(void)
+{
+    const float times[] = { 0.0f };
+    const float ends[] = { 1.0f };
+    const uint8_t lanes[] = { 0 };
+    make_roll_chart(times, ends, lanes, 1);
+    gameplay_init(&gp, &chart);
+
+    CHECK(gameplay_advance(&gp, &chart, 0.181f, events, 8) == 1);
+    CHECK(events[0].lane == 0);
+    CHECK(events[0].judgement == JUDGE_MISS);
+    CHECK(chart.notes[0].hold_state == HOLD_PENDING_MISS);
+    CHECK_NEAR(chart.notes[0].life, 0.0f, 1e-6f);
+    CHECK(gp.counts[JUDGE_MISS] == 1);
+    CHECK(gp.notes_judged == 1);
+    CHECK(gp.score == 0);
+    CHECK(gp.scoring_events == 1);
+    CHECK(gp.point_bonus_remaining == 66666667);
+    CHECK(gp.gauge == 420);
+    CHECK(gp.combo == 0);
+    CHECK(gp.full_combo == 0);
+    CHECK(gp.last_judgement == JUDGE_MISS);
+    CHECK(gameplay_all_judged(&gp) == 1);
+    CHECK(gameplay_holds_resolved(&gp, &chart) == 0);
+    CHECK(gameplay_check_finished(&gp, &chart, 0.5f, 1) == 0);
+
+    CHECK(gameplay_update_holds(&gp, &chart, 0.5f, 0, hold_events, 8) == 0);
+    CHECK(chart.notes[0].hold_state == HOLD_PENDING_MISS);
+    CHECK(gameplay_update_holds(&gp, &chart, 1.0f, 0, hold_events, 8) == 1);
+    CHECK(hold_events[0].outcome == HOLD_OUTCOME_MISSED);
+    CHECK(chart.notes[0].hold_state == HOLD_MISSED);
+    CHECK(gp.sustained_missed == 1);
+    CHECK(gp.sustained_held == 0);
+    CHECK(gp.sustained_letgo == 0);
+    CHECK(gp.score == 0);
+    CHECK(gp.scoring_events == 1);
+    CHECK(gp.point_bonus_remaining == 66666667);
+    CHECK(gp.gauge == 420);
+    CHECK(gp.notes_judged == 1);
+    CHECK(gameplay_holds_resolved(&gp, &chart) == 1);
+
+    CHECK(gameplay_check_finished(&gp, &chart, 3.4f, 0) == 0);
+    CHECK(gameplay_check_finished(&gp, &chart, 3.5f, 0) == 1);
+}
+
+static void test_simultaneous_hold_and_roll(void)
+{
+    const float times[] = { 0.0f, 0.0f };
+    const float ends[] = { 1.0f, 1.0f };
+    const uint8_t lanes[] = { 0, 1 };
+    make_hold_chart(times, ends, lanes, 2);
+    chart.notes[1].kind = NOTE_KIND_ROLL;
+    gameplay_init(&gp, &chart);
+    CHECK(gp.sustained_total == 2);
+    CHECK(gp.scoring_units == 3);
+
+    CHECK(gameplay_press(&gp, &chart, 0, 0.0f) == JUDGE_MARVELOUS);
+    CHECK(gp.score == 0);
+    CHECK(gameplay_press(&gp, &chart, 1, 0.0f) == JUDGE_MARVELOUS);
+    CHECK(gp.score == 16666666);
+    CHECK(gp.point_bonus_remaining == 83333334);
+    CHECK(gp.scoring_events == 1);
+    CHECK(gp.combo == 2);
+    CHECK(gp.max_combo == 2);
+    CHECK(gp.gauge == 508);
+    CHECK(chart.notes[0].hold_state == HOLD_ACTIVE);
+    CHECK(chart.notes[1].hold_state == HOLD_ACTIVE);
+
+    CHECK(gameplay_update_holds(&gp, &chart, 0.0f, 1u << 0, hold_events,
+                                8) == 0);
+    CHECK(gameplay_update_holds(&gp, &chart, 0.25f, 1u << 0, hold_events,
+                                8) == 0);
+    CHECK_NEAR(chart.notes[0].life, 1.0f, 1e-5f);
+    CHECK_NEAR(chart.notes[1].life, 0.5f, 1e-5f);
+    CHECK(chart.notes[1].hold_state == HOLD_ACTIVE);
+
+    CHECK(gameplay_update_holds(&gp, &chart, 0.5f, 1u << 0, hold_events,
+                                8) == 1);
+    CHECK(hold_events[0].lane == 1);
+    CHECK(hold_events[0].outcome == HOLD_OUTCOME_LETGO);
+    CHECK(chart.notes[1].hold_state == HOLD_LETGO);
+    CHECK(chart.notes[0].hold_state == HOLD_ACTIVE);
+    CHECK(gp.sustained_letgo == 1);
+    CHECK(gp.full_combo == 0);
+    CHECK(gp.combo == 2);
+    CHECK(gp.gauge == 428);
+    CHECK(gp.score == 16666666);
+    CHECK(gp.scoring_events == 2);
+    CHECK(gp.point_bonus_remaining == 50000001);
+    CHECK(gameplay_holds_resolved(&gp, &chart) == 0);
+
+    CHECK(gameplay_update_holds(&gp, &chart, 1.0f, 1u << 0, hold_events,
+                                8) == 1);
+    CHECK(hold_events[0].lane == 0);
+    CHECK(hold_events[0].outcome == HOLD_OUTCOME_HELD);
+    CHECK(chart.notes[0].hold_state == HOLD_HELD);
+    CHECK(gp.sustained_held == 1);
+    CHECK(gp.sustained_letgo == 1);
+    CHECK(gp.score == 66666667);
+    CHECK(gp.scoring_events == 3);
+    CHECK(gp.point_bonus_remaining == 0);
+    CHECK(gp.gauge == 436);
+    CHECK(gp.combo == 2);
+    CHECK(gp.full_combo == 0);
+    CHECK(gameplay_holds_resolved(&gp, &chart) == 1);
+}
+
+static void test_roll_autoplay_repress_and_held(void)
+{
+    const float times[] = { 0.0f, 1.5f };
+    const uint8_t lanes[] = { 0, 1 };
+    make_chart(times, lanes, 2);
+    chart.notes[0].kind = NOTE_KIND_ROLL;
+    chart.notes[0].end_time = 1.0f;
+    chart.notes[0].hold_state = HOLD_IDLE;
+    gameplay_init(&gp, &chart);
+    CHECK(gp.sustained_total == 1);
+    CHECK(gp.scoring_units == 3);
+
+    int pressed = 0;
+    int misses = 0;
+    int saw_roll_press = 0;
+    int hold_outcomes = 0;
+    for (int step = 0; step <= 200; step++) {
+        float now = (float)step * 0.01f;
+        uint8_t held = 0;
+        int written;
+
+        pressed += gameplay_autoplay(&gp, &chart, now, &held);
+        if (held & (1u << 0)) {
+            saw_roll_press = 1;
+        }
+        while ((written = gameplay_advance(&gp, &chart, now, events, 8)) > 0) {
+            misses += written;
+        }
+        int hold_count =
+            gameplay_update_holds(&gp, &chart, now, held, hold_events, 8);
+        for (int i = 0; i < hold_count; i++) {
+            CHECK(hold_events[i].lane == 0);
+            CHECK(hold_events[i].outcome == HOLD_OUTCOME_HELD);
+            hold_outcomes++;
+        }
+    }
+
+    CHECK(pressed > 2);
+    CHECK(misses == 0);
+    CHECK(saw_roll_press == 1);
+    CHECK(hold_outcomes == 1);
+    CHECK(gp.score == 100000000);
+    CHECK(gp.scoring_units == 3);
+    CHECK(gp.scoring_events == 3);
+    CHECK(gp.point_bonus_remaining == 0);
+    CHECK(gp.gauge == 524);
+    CHECK(gp.sustained_total == 1);
+    CHECK(gp.sustained_held == 1);
+    CHECK(gp.sustained_letgo == 0);
+    CHECK(gp.sustained_missed == 0);
+    CHECK(gp.combo == 2);
+    CHECK(gp.max_combo == 2);
+    CHECK(gp.full_combo == 1);
+    CHECK(gp.counts[JUDGE_MARVELOUS] == 2);
+    CHECK(gp.counts[JUDGE_MISS] == 0);
+    CHECK(gp.notes_judged == 2);
+    CHECK(gameplay_all_judged(&gp) == 1);
+    CHECK(gameplay_holds_resolved(&gp, &chart) == 1);
+    CHECK(chart.notes[0].hold_state == HOLD_HELD);
+    CHECK(note_judgement(&chart.notes[1]) == JUDGE_MARVELOUS);
+}
+
+static void test_roll_init_resets_state(void)
+{
+    const float times[] = { 0.0f };
+    const float ends[] = { 1.0f };
+    const uint8_t lanes[] = { 0 };
+    make_roll_chart(times, ends, lanes, 1);
+    gameplay_init(&gp, &chart);
+    CHECK(gameplay_press(&gp, &chart, 0, 0.0f) == JUDGE_MARVELOUS);
+    CHECK(gameplay_update_holds(&gp, &chart, 0.0f, 0, hold_events, 8) == 0);
+    CHECK(gameplay_update_holds(&gp, &chart, 0.1f, 0, hold_events, 8) == 0);
+    CHECK(chart.notes[0].hold_state == HOLD_ACTIVE);
+    CHECK_NEAR(chart.notes[0].life, 0.8f, 1e-5f);
+
+    gameplay_init(&gp, &chart);
+    CHECK(chart.notes[0].state == NOTE_UNJUDGED);
+    CHECK_NEAR(chart.notes[0].offset, 0.0f, 1e-6f);
+    CHECK_NEAR(chart.notes[0].life, 0.0f, 1e-6f);
+    CHECK(chart.notes[0].hold_state == HOLD_IDLE);
+    CHECK(chart.notes[0].kind == NOTE_KIND_ROLL);
+    CHECK_NEAR(chart.notes[0].end_time, 1.0f, 1e-6f);
+    CHECK(gp.sustained_total == 1);
+    CHECK(gp.sustained_held == 0);
+    CHECK(gp.sustained_letgo == 0);
+    CHECK(gp.sustained_missed == 0);
+    CHECK(gp.hold_clock_valid == 0);
+    CHECK(gp.scoring_units == 2);
+    CHECK(gp.score == 0);
+    CHECK(gp.gauge == GAMEPLAY_GAUGE_START);
+    CHECK(gp.combo == 0);
+    CHECK(gp.full_combo == 1);
+    CHECK(gp.notes_total == 1);
+    CHECK(gp.notes_judged == 0);
+    CHECK(gp.scoring_events == 0);
+    CHECK(gameplay_holds_resolved(&gp, &chart) == 0);
+}
+
 int main(void)
 {
     run_test("judgement_rules_table", test_judgement_rules_table);
@@ -1730,6 +2053,16 @@ int main(void)
              test_hold_let_go_failure_stops_updates);
     run_test("hold_autoplay_lane_mask", test_hold_autoplay_lane_mask);
     run_test("hold_init_resets_state", test_hold_init_resets_state);
+    run_test("roll_head_decay_while_held_and_let_go",
+             test_roll_head_decay_while_held_and_let_go);
+    run_test("roll_repress_sustains_to_held",
+             test_roll_repress_sustains_to_held);
+    run_test("roll_missed_outcome_and_finish",
+             test_roll_missed_outcome_and_finish);
+    run_test("simultaneous_hold_and_roll", test_simultaneous_hold_and_roll);
+    run_test("roll_autoplay_repress_and_held",
+             test_roll_autoplay_repress_and_held);
+    run_test("roll_init_resets_state", test_roll_init_resets_state);
 
     printf("%d tests run, %d failures\n", tests_run, failures);
     return failures == 0 ? 0 : 1;

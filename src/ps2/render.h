@@ -40,10 +40,11 @@ void render_song_list(int count, int selected, const char *pack_title);
 void render_difficulty(const char *title, const Chart *charts, int count,
                        int selected);
 
-/* Gameplay: HUD background, title/score/dance gauge, hold bodies, receptors,
- * scrolling notes, held/let-go/missed hold feedback, combo, judgement flash,
- * footer hints and an optional pre-song countdown (countdown > 0 shows 3/2/1
- * and scrolls notes at -countdown). hold_outcome/hold_flash may be NULL. */
+/* Gameplay: HUD background, title/score/dance gauge, silver hold and amber
+ * chevroned roll bodies, receptors, scrolling notes, held/let-go/missed
+ * sustained feedback, combo, judgement flash, footer hints and an optional
+ * pre-song countdown (countdown > 0 shows 3/2/1 and scrolls notes at
+ * -countdown). hold_outcome/hold_flash may be NULL. */
 void render_gameplay(const char *title, const Chart *chart, const Gameplay *play,
                      float now, float countdown, uint32_t held,
                      const float *lane_flash, const uint8_t *hold_outcome,
@@ -57,8 +58,8 @@ void render_pause_menu(int selected);
 void render_settings_menu(int selected);
 
 /* Results: plaque, song info, 9-digit score, max combo, judgement counts,
- * Held: n/total and FULL COMBO when the chart was played without a
- * Good/Boo/Miss or Let Go. */
+ * Held: n/total (holds and rolls) and FULL COMBO when the chart was played
+ * without a Good/Boo/Miss or Let Go. */
 void render_results(const char *title, const Chart *chart, const Gameplay *play);
 
 /* Failure screen shown when the dance gauge reaches zero: red plaque, song

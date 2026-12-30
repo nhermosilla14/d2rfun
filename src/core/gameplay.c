@@ -3,6 +3,8 @@
 #include <math.h>
 #include <string.h>
 
+#define GAMEPLAY_ROLL_AUTOPLAY_THRESHOLD 0.5f
+
 /* StepMania 5.1 default dance rules: ScoreKeeperNormal point weights and
  * LifeMeterBar normal gauge deltas for a scored row. */
 const JudgementRule JUDGEMENT_RULES[JUDGE_COUNT] = {
@@ -225,6 +227,21 @@ void gameplay_init(Gameplay *g, Chart *chart)
     g->scoring_units = count_scoring_units(chart) + g->sustained_total;
 }
 
+static void reset_active_roll_life(Chart *chart, int lane)
+{
+    int count = chart_note_count(chart);
+
+    for (int i = 0; i < count; i++) {
+        Note *note = &chart->notes[i];
+
+        if (note->kind == NOTE_KIND_ROLL &&
+            note->hold_state == HOLD_ACTIVE &&
+            note->lane == (uint8_t)lane) {
+            note->life = HOLD_LIFE_MAX;
+        }
+    }
+}
+
 int gameplay_press(Gameplay *g, Chart *chart, int lane, float now)
 {
     if (g == NULL || chart == NULL || g->failed) {
@@ -233,6 +250,7 @@ int gameplay_press(Gameplay *g, Chart *chart, int lane, float now)
     if (lane < 0 || lane >= SIM_LANES) {
         return -1;
     }
+    reset_active_roll_life(chart, lane);
     int count = chart_note_count(chart);
     float window = JUDGEMENT_RULES[JUDGE_BOO].window;
     int best = -1;
@@ -344,7 +362,7 @@ int gameplay_update_holds(Gameplay *g, Chart *chart, float now,
         Note *note = &chart->notes[i];
         uint8_t lane_bit;
 
-        if (note->kind != NOTE_KIND_HOLD) {
+        if (note->kind == NOTE_KIND_TAP) {
             continue;
         }
         if (note->hold_state == HOLD_PENDING_MISS) {
@@ -362,10 +380,15 @@ int gameplay_update_holds(Gameplay *g, Chart *chart, float now,
         lane_bit = note->lane < SIM_LANES
                        ? (uint8_t)(1u << note->lane)
                        : (uint8_t)0;
-        if (lane_bit != 0 && (held_lanes & lane_bit) != 0) {
+        if (note->kind == NOTE_KIND_HOLD && lane_bit != 0 &&
+            (held_lanes & lane_bit) != 0) {
             note->life = HOLD_LIFE_MAX;
         } else {
-            note->life -= dt / GAMEPLAY_HOLD_WINDOW_SEC;
+            float window = note->kind == NOTE_KIND_ROLL
+                               ? GAMEPLAY_ROLL_WINDOW_SEC
+                               : GAMEPLAY_HOLD_WINDOW_SEC;
+
+            note->life -= dt / window;
             if (note->life < 0.0f) {
                 note->life = 0.0f;
             }
@@ -502,13 +525,22 @@ int gameplay_autoplay(Gameplay *g, Chart *chart, float now,
             pressed++;
         }
     }
-    if (held_lanes_out != NULL) {
-        for (int i = 0; i < count; i++) {
-            const Note *note = &chart->notes[i];
+    for (int i = 0; i < count; i++) {
+        Note *note = &chart->notes[i];
 
-            if (note->kind == NOTE_KIND_HOLD &&
-                note->hold_state == HOLD_ACTIVE &&
-                note->lane < SIM_LANES) {
+        if (note->lane >= SIM_LANES ||
+            note->hold_state != HOLD_ACTIVE) {
+            continue;
+        }
+        if (note->kind == NOTE_KIND_HOLD) {
+            if (held_lanes_out != NULL) {
+                *held_lanes_out |= (uint8_t)(1u << note->lane);
+            }
+        } else if (note->kind == NOTE_KIND_ROLL &&
+                   note->life < GAMEPLAY_ROLL_AUTOPLAY_THRESHOLD) {
+            reset_active_roll_life(chart, note->lane);
+            pressed++;
+            if (held_lanes_out != NULL) {
                 *held_lanes_out |= (uint8_t)(1u << note->lane);
             }
         }

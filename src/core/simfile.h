@@ -19,7 +19,7 @@
 /* A note that has not been judged yet. */
 #define NOTE_UNJUDGED 0
 
-/* Note kinds. Rolls are reserved for a later parser/runtime extension. */
+/* Note kinds. */
 typedef enum {
     NOTE_KIND_TAP = 0,
     NOTE_KIND_HOLD,
@@ -89,8 +89,8 @@ typedef enum {
  *
  * The input buffer does not need to be NUL terminated; the parser never reads
  * past text + len. On entry *out is cleared. On SIM_OK *out holds the metadata,
- * sorted timing events and tap/hold notes of the first dance-single chart, with
- * each note's time and end_time already mapped from its beat. Notes are in
+ * sorted timing events and tap/hold/roll notes of the first dance-single chart,
+ * with each note's time and end_time already mapped from its beat. Notes are in
  * ascending beat order. The chart's difficulty label and integer meter are
  * copied to difficulty and meter when present in the #NOTES header.
  *
@@ -106,7 +106,7 @@ typedef enum {
  * - SIM_ERR_TOO_MANY_EVENTS: more than SIM_MAX_BPM_SEGMENTS distinct BPM
  *   entries or SIM_MAX_STOPS distinct stops.
  * - SIM_ERR_TOO_MANY_NOTES: more than CHART_MAX_NOTES stored notes, counting
- *   unresolved hold placeholders while parsing.
+ *   unresolved hold/roll placeholders while parsing.
  * - SIM_ERR_NO_MUSIC, SIM_ERR_NO_CHART, SIM_ERR_NO_BPM: checked after tag
  *   parsing, in that order; music must be non-empty, a dance-single block
  *   must exist and at least one BPM is required.
@@ -117,11 +117,12 @@ typedef enum {
  * #STOPS are sorted ascending by beat; duplicate BPM beats keep the last
  * entry, same-beat stops are summed and stops with beat < 0 are ignored.
  * Unknown tags are ignored. In a note row, '0' is empty, '1' is a tap, '2'
- * opens a hold in that lane and '3' closes the newest open hold in that lane.
- * A '2' replacing an earlier open head leaves the earlier head unclosed. After
- * all measures, unclosed or zero-length holds are dropped and each dropped head
- * counts in skipped_symbols; unmatched '3' symbols count there too. Any other
- * symbol, including '4', is skipped and counted in skipped_symbols. */
+ * opens a hold and '4' opens a roll in that lane, and '3' closes the newest
+ * open hold or roll in that lane. A '2' or '4' replacing an earlier open head
+ * leaves the earlier head unclosed. After all measures, unclosed or
+ * zero-length sustained notes are dropped and each dropped head counts in
+ * skipped_symbols; unmatched '3' symbols count there too. Any other symbol is
+ * skipped and counted in skipped_symbols. */
 SimError sim_parse(const char *text, size_t len, Chart *out);
 
 /* Parses every dance-single chart in text[0..len) into out[0..max_charts-1].

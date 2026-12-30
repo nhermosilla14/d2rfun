@@ -347,7 +347,7 @@ static void test_unsupported_symbols(void)
         "#NOTES:dance-single::Easy:1:0,0,0,0,0:\n"
         "1000\n"
         "2000\n"
-        "340M\n"
+        "3X0M\n"
         "0001\n"
         ";";
     CHECK(parse_str(text, &chart) == SIM_OK);
@@ -410,7 +410,7 @@ static void test_hold_parser_unmatched_and_dropped(void)
         "#NOTES:dance-single::Easy:1:0,0,0,0,0:\n"
         "2000\n"
         "0300\n"
-        "4000\n"
+        "0M00\n"
         "1000\n"
         ";";
     CHECK(parse_str(text, &chart) == SIM_OK);
@@ -460,6 +460,97 @@ static void test_hold_parser_superseded_and_order(void)
     CHECK(chart.notes[3].kind == NOTE_KIND_TAP);
     CHECK(chart.notes[3].lane == 3);
     CHECK_NEAR(chart.notes[3].time, 3.5f, 1e-6f);
+}
+
+static void test_roll_parser_mapping_and_shared_tail(void)
+{
+    const char *text =
+        "#TITLE:t;\n"
+        "#MUSIC:m.ogg;\n"
+        "#BPMS:0=120,4=240;\n"
+        "#STOPS:2=1.0;\n"
+        "#NOTES:dance-single::Easy:1:0,0,0,0,0:\n"
+        "2000\n"
+        "0400\n"
+        "0000\n"
+        "0000\n"
+        ",\n"
+        "0000\n"
+        "0000\n"
+        "0000\n"
+        "3300\n"
+        ";";
+    CHECK(parse_str(text, &chart) == SIM_OK);
+    CHECK(chart.note_count == 2);
+    CHECK(chart.skipped_symbols == 0);
+    CHECK(chart.notes[0].kind == NOTE_KIND_HOLD);
+    CHECK(chart.notes[0].lane == 0);
+    CHECK_NEAR(chart.notes[0].time, 0.0f, 1e-5f);
+    CHECK_NEAR(chart.notes[0].end_time, 3.75f, 1e-5f);
+    CHECK(chart.notes[0].state == NOTE_UNJUDGED);
+    CHECK(chart.notes[0].hold_state == HOLD_IDLE);
+    CHECK(chart.notes[1].kind == NOTE_KIND_ROLL);
+    CHECK(chart.notes[1].lane == 1);
+    CHECK_NEAR(chart.notes[1].time, 0.5f, 1e-5f);
+    CHECK_NEAR(chart.notes[1].end_time, 3.75f, 1e-5f);
+    CHECK(chart.notes[1].state == NOTE_UNJUDGED);
+    CHECK(chart.notes[1].hold_state == HOLD_IDLE);
+}
+
+static void test_roll_parser_superseding_and_order(void)
+{
+    const char *text =
+        "#TITLE:t;\n"
+        "#MUSIC:m.ogg;\n"
+        "#BPMS:0=120;\n"
+        "#NOTES:dance-single::Easy:1:0,0,0,0,0:\n"
+        "4000\n"
+        "2000\n"
+        "0400\n"
+        "4000\n"
+        ",\n"
+        "3000\n"
+        "0300\n"
+        "0000\n"
+        "1000\n"
+        ";";
+    CHECK(parse_str(text, &chart) == SIM_OK);
+    CHECK(chart.note_count == 3);
+    CHECK(chart.skipped_symbols == 2);
+
+    CHECK(chart.notes[0].kind == NOTE_KIND_ROLL);
+    CHECK(chart.notes[0].lane == 1);
+    CHECK_NEAR(chart.notes[0].time, 1.0f, 1e-6f);
+    CHECK_NEAR(chart.notes[0].end_time, 2.5f, 1e-6f);
+
+    CHECK(chart.notes[1].kind == NOTE_KIND_ROLL);
+    CHECK(chart.notes[1].lane == 0);
+    CHECK_NEAR(chart.notes[1].time, 1.5f, 1e-6f);
+    CHECK_NEAR(chart.notes[1].end_time, 2.0f, 1e-6f);
+
+    CHECK(chart.notes[2].kind == NOTE_KIND_TAP);
+    CHECK(chart.notes[2].lane == 0);
+    CHECK_NEAR(chart.notes[2].time, 3.5f, 1e-6f);
+}
+
+static void test_roll_parser_unclosed_and_unmatched(void)
+{
+    const char *text =
+        "#TITLE:t;\n"
+        "#MUSIC:m.ogg;\n"
+        "#BPMS:0=120;\n"
+        "#NOTES:dance-single::Easy:1:0,0,0,0,0:\n"
+        "0400\n"
+        "3000\n"
+        "0000\n"
+        "1000\n"
+        ";";
+    CHECK(parse_str(text, &chart) == SIM_OK);
+    CHECK(chart.note_count == 1);
+    CHECK(chart.skipped_symbols == 2);
+    CHECK(chart.notes[0].kind == NOTE_KIND_TAP);
+    CHECK(chart.notes[0].lane == 0);
+    CHECK_NEAR(chart.notes[0].time, 1.5f, 1e-6f);
 }
 
 static void test_comments_crlf_and_final_line(void)
@@ -947,6 +1038,12 @@ int main(void)
              test_hold_parser_unmatched_and_dropped);
     run_test("hold_parser_superseded_and_order",
              test_hold_parser_superseded_and_order);
+    run_test("roll_parser_mapping_and_shared_tail",
+             test_roll_parser_mapping_and_shared_tail);
+    run_test("roll_parser_superseding_and_order",
+             test_roll_parser_superseding_and_order);
+    run_test("roll_parser_unclosed_and_unmatched",
+             test_roll_parser_unclosed_and_unmatched);
     run_test("comments_crlf_and_final_line",
              test_comments_crlf_and_final_line);
     run_test("lowercase_tags_and_unknown_tags",

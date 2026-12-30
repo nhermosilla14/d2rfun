@@ -378,7 +378,7 @@ static SimError parse_measure(Chart *out, const char *begin, const char *end,
                 note->end_time = beat;
                 note->lane = (uint8_t)col;
                 note->kind = NOTE_KIND_TAP;
-            } else if (sym == '2') {
+            } else if (sym == '2' || sym == '4') {
                 note = append_note(out);
                 if (note == NULL) {
                     return SIM_ERR_TOO_MANY_NOTES;
@@ -386,7 +386,7 @@ static SimError parse_measure(Chart *out, const char *begin, const char *end,
                 note->time = beat;
                 note->end_time = -1.0f;
                 note->lane = (uint8_t)col;
-                note->kind = NOTE_KIND_HOLD;
+                note->kind = sym == '2' ? NOTE_KIND_HOLD : NOTE_KIND_ROLL;
                 open_heads[col] = out->note_count - 1;
             } else if (sym == '3') {
                 if (open_heads[col] >= 0) {
