@@ -3,6 +3,7 @@
 
 import math
 import os
+import re
 import shutil
 import signal
 import struct
@@ -28,7 +29,7 @@ STOP_TIMEOUT = 5.0
 DEFAULT_SCENARIOS = (
     "boot", "menu", "empty", "audio", "play", "countdown", "settings",
     "failure", "difficulty", "direct", "sustained", "specials", "pause",
-    "library", "packs",
+    "library", "packs", "ssc",
 )
 ALPHA_DURATION = 10.0
 BETA_DURATION = 4.0
@@ -107,19 +108,28 @@ def make_gamecfg(image_path):
     return config
 
 
+RESULT_KEY_PATTERN = re.compile(r"(?:^|\s)([A-Za-z_][A-Za-z0-9_]*)=")
+
+
 def parse_result(text):
     """Parse result text into ordered events: one dict per non-empty line.
 
-    Each line holds space-separated ``key=value`` tokens.
+    Each line holds space-separated ``key=value`` tokens. Values may contain
+    spaces and run until the next ``key=`` token.
     """
     events = []
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     for line in lines:
         event = {}
-        for token in line.split():
-            key, sep, value = token.partition("=")
-            if sep and key:
-                event[key] = value
+        matches = list(RESULT_KEY_PATTERN.finditer(line))
+        for index, match in enumerate(matches):
+            start = match.end()
+            end = (
+                matches[index + 1].start()
+                if index + 1 < len(matches)
+                else len(line)
+            )
+            event[match.group(1)] = line[start:end].strip()
         if event:
             events.append(event)
     return events, lines
@@ -335,6 +345,70 @@ def prepare_specials(scenario_dir):
         "D2R/TEST.TXT": b"specials\n",
         "D2R/SONGS/Test/Specials/Specials.sm": sm_text.encode("utf-8"),
         "D2R/SONGS/Test/Specials/audio.wav": audio_path.read_bytes(),
+    }
+
+
+SSC_TEMPLATE = """#VERSION:0.83;
+#TITLE:Ssc Song;
+#ARTIST:Artist Ssc;
+#MUSIC:audio.wav;
+#OFFSET:0;
+#BPMS:0=120;
+#STOPS:;
+#KEYSOUNDS:click.wav;
+#DELAYS:4=0.5;
+#WARPS:8=4;
+#TIMESIGNATURES:0=4=4;
+#TICKCOUNTS:0=1;
+#SPEEDS:0=1=0=0;
+#SCROLLS:0=1;
+#FAKES:16=1;
+#LABELS:0=Label;
+#ATTACKS:0=1=0=0=None;
+#BGCHANGES:0=bg.png=1;
+#NOTEDATA:;
+#STEPSTYPE:pump-single;
+#DIFFICULTY:Easy;
+#METER:1;
+#NOTES:
+1000
+;
+#NOTEDATA:;
+#STEPSTYPE:dance-single;
+#DIFFICULTY:Hard;
+#METER:8;
+#OFFSET:0;
+#BPMS:0=240;
+#STOPS:;
+#NOTES:
+1000
+;
+#NOTEDATA:;
+#STEPSTYPE:dance-single;
+#DIFFICULTY:Easy;
+#METER:2;
+#OFFSET:0;
+#BPMS:0=120;
+#STOPS:;
+#NOTES:
+{rows}
+;
+"""
+
+
+def prepare_ssc(scenario_dir):
+    work = scenario_dir / "ssc_src"
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir(parents=True)
+    audio_path = work / "audio.wav"
+    write_sine_wav(audio_path, frequency=520.0, duration=5.0, rate=48000)
+    return {
+        "D2R/TEST.TXT": b"ssc\n",
+        "D2R/SONGS/Test/Ssc Song/SscSong.ssc": SSC_TEMPLATE.format(
+            rows=SPECIALS_ROWS
+        ).encode("utf-8"),
+        "D2R/SONGS/Test/Ssc Song/audio.wav": audio_path.read_bytes(),
     }
 
 
@@ -1117,6 +1191,90 @@ def check_specials(events, _lines):
     return failures
 
 
+def check_ssc(events, _lines):
+    failures = []
+    if len(events) != 5:
+        failures.append(f"expected 5 events, got {len(events)}")
+        return failures
+    expected_screens = [
+        "songlist", "difficulty", "gameplay", "results", "songlist",
+    ]
+    for index, expected in enumerate(expected_screens):
+        actual = events[index].get("screen")
+        if actual != expected:
+            failures.append(
+                f"event {index}: expected screen={expected}, got {actual!r}"
+            )
+
+    first = events[0]
+    if first.get("songs") != "1" or first.get("titles") != "Ssc Song":
+        failures.append(
+            "songlist event: expected songs=1 titles=Ssc Song, got "
+            f"songs={first.get('songs')!r} titles={first.get('titles')!r}"
+        )
+    difficulty = events[1]
+    if difficulty.get("song") != "Ssc Song":
+        failures.append(
+            f"difficulty event: expected song=Ssc Song, got "
+            f"{difficulty.get('song')!r}"
+        )
+    if difficulty.get("selected") != "0":
+        failures.append(
+            "difficulty event: expected selected=0, got "
+            f"{difficulty.get('selected')!r}"
+        )
+    if difficulty.get("difficulties") != "Easy:2|Hard:8":
+        failures.append(
+            "difficulty event: expected difficulties=Easy:2|Hard:8, got "
+            f"{difficulty.get('difficulties')!r}"
+        )
+    gameplay = events[2]
+    if gameplay.get("song") != "Ssc Song":
+        failures.append(
+            f"gameplay event: expected song=Ssc Song, got "
+            f"{gameplay.get('song')!r}"
+        )
+    if gameplay.get("difficulty") != "Easy":
+        failures.append(
+            "gameplay event: expected difficulty=Easy, got "
+            f"{gameplay.get('difficulty')!r}"
+        )
+    if gameplay.get("meter") != "2":
+        failures.append(
+            f"gameplay event: expected meter=2, got {gameplay.get('meter')!r}"
+        )
+
+    results = events[3]
+    expected = {
+        "song": "Ssc Song",
+        "score": "100000000",
+        "max_combo": "6",
+        "marvelous": "6",
+        "perfect": "0",
+        "great": "0",
+        "good": "0",
+        "boo": "0",
+        "miss": "0",
+        "holds": "0",
+        "held": "0",
+        "letgo": "0",
+        "missed": "0",
+        "full_combo": "1",
+        "mines": "1",
+        "mine_hits": "0",
+        "mines_avoided": "1",
+        "lifts": "1",
+        "lift_hits": "1",
+        "fakes": "1",
+    }
+    for key, value in expected.items():
+        if results.get(key) != value:
+            failures.append(
+                f"results {key}: expected {value}, got {results.get(key)!r}"
+            )
+    return failures
+
+
 def check_pause(events, _lines):
     failures = []
     first = events[0] if events else {}
@@ -1233,6 +1391,7 @@ SCENARIOS = {
     "direct_ogg": {"prepare": prepare_direct_ogg, "check": check_direct},
     "sustained": {"prepare": prepare_sustained, "check": check_sustained},
     "specials": {"prepare": prepare_specials, "check": check_specials},
+    "ssc": {"prepare": prepare_ssc, "check": check_ssc},
     "pause": {"prepare": prepare_pause, "check": check_pause},
     "library": {"prepare": prepare_library, "check": check_library},
     "packs": {"prepare": prepare_packs, "check": check_packs},

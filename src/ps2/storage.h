@@ -21,7 +21,7 @@ typedef struct {
     char artist[SIM_ARTIST_LEN];
     char pack[STORAGE_PACK_NAME_LEN];
     char folder[STORAGE_FOLDER_LEN];
-    char sm_name[STORAGE_SM_NAME_LEN];
+    char sm_name[STORAGE_SM_NAME_LEN]; /* Selected .sm or .ssc filename. */
     char music[SIM_MUSIC_NAME_LEN];
 } SongEntry;
 

@@ -1486,6 +1486,774 @@ static void test_multiple_charts_limit(void)
           SIM_ERR_SYNTAX);
 }
 
+static void test_ssc_global_metadata_and_raw_notes(void)
+{
+    const char *text =
+        "// header comment\r\n"
+        "#VERSION:0.83;\r\n"
+        "#TITLE:  Ssc Song  ;\r\n"
+        "#ARTIST:  Ssc Artist  ;\r\n"
+        "#MUSIC:audio\\ssc.ogg;\r\n"
+        "#OFFSET:0.25;\r\n"
+        "#BPMS:0=120,4=240;\r\n"
+        "#STOPS:2=0.5;\r\n"
+        "#KEYSOUNDS: click.wav , beep.ogg ,;\r\n"
+        "#SUBTITLE:ignored;\r\n"
+        "#DELAYS:4=1.0;\r\n"
+        "#NOTEDATA:;\r\n"
+        "#STEPSTYPE:dance-single;\r\n"
+        "#DIFFICULTY:Hard;\r\n"
+        "#METER:8;\r\n"
+        "#NOTES:\r\n"
+        "1000\r\n"
+        "0100\r\n"
+        ",\r\n"
+        "0010\r\n"
+        "0001\r\n"
+        ";\r\n";
+    CHECK(parse_str(text, &chart) == SIM_OK);
+    CHECK(strcmp(chart.title, "Ssc Song") == 0);
+    CHECK(strcmp(chart.artist, "Ssc Artist") == 0);
+    CHECK(strcmp(chart.music, "ssc.ogg") == 0);
+    CHECK_NEAR(chart.offset, 0.25f, 1e-6f);
+    CHECK(chart.bpm_count == 2);
+    CHECK_NEAR(chart.bpms[0].bpm, 120.0f, 1e-6f);
+    CHECK_NEAR(chart.bpms[1].bpm, 240.0f, 1e-6f);
+    CHECK(chart.stop_count == 1);
+    CHECK_NEAR(chart.stops[0].beat, 2.0f, 1e-6f);
+    CHECK_NEAR(chart.stops[0].seconds, 0.5f, 1e-6f);
+    CHECK(chart.keysound_file_count == 2);
+    CHECK(strcmp(chart.keysound_files[0], "click.wav") == 0);
+    CHECK(strcmp(chart.keysound_files[1], "beep.ogg") == 0);
+    CHECK(strcmp(chart.difficulty, "Hard") == 0);
+    CHECK(chart.meter == 8);
+    CHECK(chart.note_count == 4);
+    CHECK(chart.skipped_symbols == 0);
+    CHECK(chart.notes[0].lane == 0);
+    CHECK_NEAR(chart.notes[0].time, -0.25f, 1e-5f);
+    CHECK(chart.notes[1].lane == 1);
+    CHECK_NEAR(chart.notes[1].time, 0.75f, 1e-5f);
+    CHECK(chart.notes[2].lane == 2);
+    CHECK_NEAR(chart.notes[2].time, 2.25f, 1e-5f);
+    CHECK(chart.notes[3].lane == 3);
+    CHECK_NEAR(chart.notes[3].time, 2.75f, 1e-5f);
+}
+
+static void test_ssc_chart_blocks_filtering_and_order(void)
+{
+    const char *text =
+        "#VERSION:0.83;\n"
+        "#TITLE:Multi Ssc;\n"
+        "#ARTIST:Ssc Artist;\n"
+        "#MUSIC:audio/song.wav;\n"
+        "#OFFSET:0.25;\n"
+        "#BPMS:0=120;\n"
+        "#KEYSOUNDS:k1.wav,k2.wav;\n"
+        "#NOTES:\n"
+        "  dance-single:\n"
+        "  :\n"
+        "  Beginner:\n"
+        "  99:\n"
+        "  0,0,0,0,0:\n"
+        "9999\n"
+        ";\n"
+        "#NOTEDATA:;\n"
+        "#STEPSTYPE:pump-single;\n"
+        "#DIFFICULTY:Easy;\n"
+        "#METER:1;\n"
+        "#NOTES:\n"
+        "1000\n"
+        ";\n"
+        "#NOTEDATA:;\n"
+        "#STEPSTYPE:dance-single;\n"
+        "#DIFFICULTY:Edit;\n"
+        "#METER:15;\n"
+        "#NOTES:\n"
+        "0010\n"
+        ";\n"
+        "#NOTEDATA:;\n"
+        "#STEPSTYPE:dance-single;\n"
+        "#DIFFICULTY:Hard;\n"
+        "#METER:9;\n"
+        "#NOTEDATA:;\n"
+        "#STEPSTYPE:dance-single;\n"
+        "#DIFFICULTY:Hard;\n"
+        "#METER:8;\n"
+        "#NOTES:\n"
+        "1[2]111\n"
+        ";\n"
+        "#NOTEDATA:;\n"
+        "#STEPSTYPE:pump-single;\n"
+        "#DIFFICULTY:Medium;\n"
+        "#METER:5;\n"
+        "#NOTES:\n"
+        "1111\n"
+        ";\n"
+        "#NOTEDATA:;\n"
+        "#STEPSTYPE:dance-single;\n"
+        "#DIFFICULTY:Mystery;\n"
+        "#METER:3;\n"
+        "#NOTES:\n"
+        "0001\n"
+        ";\n"
+        "#NOTEDATA:;\n"
+        "#STEPSTYPE:dance-single;\n"
+        "#DIFFICULTY:Beginner;\n"
+        "#METER:1;\n"
+        "#NOTES:\n"
+        "1000\n"
+        "0100\n"
+        ";\n"
+        "#NOTEDATA:;\n"
+        "#STEPSTYPE:dance-single;\n"
+        "#DIFFICULTY:Challenge;\n"
+        "#METER:12;\n"
+        "#NOTES:\n"
+        "0100\n"
+        ";\n";
+    int count = 0;
+
+    CHECK(sim_parse_charts(text, strlen(text), chart_set, SIM_MAX_CHARTS,
+                           &count) == SIM_OK);
+    CHECK(count == 5);
+    CHECK(strcmp(chart_set[0].difficulty, "Beginner") == 0);
+    CHECK(strcmp(chart_set[1].difficulty, "Hard") == 0);
+    CHECK(strcmp(chart_set[2].difficulty, "Challenge") == 0);
+    CHECK(strcmp(chart_set[3].difficulty, "Edit") == 0);
+    CHECK(strcmp(chart_set[4].difficulty, "Mystery") == 0);
+    CHECK(chart_set[0].meter == 1);
+    CHECK(chart_set[1].meter == 8);
+    CHECK(chart_set[2].meter == 12);
+    CHECK(chart_set[3].meter == 15);
+    CHECK(chart_set[4].meter == 3);
+    CHECK(chart_set[0].note_count == 2);
+    CHECK(chart_set[1].note_count == 4);
+    CHECK(chart_set[2].note_count == 1);
+    CHECK(chart_set[3].note_count == 1);
+    CHECK(chart_set[4].note_count == 1);
+    CHECK(chart_set[1].notes[0].keysound_index == 2);
+    CHECK(chart_set[4].notes[0].lane == 3);
+    for (int i = 0; i < count; i++) {
+        CHECK(strcmp(chart_set[i].title, "Multi Ssc") == 0);
+        CHECK(strcmp(chart_set[i].artist, "Ssc Artist") == 0);
+        CHECK(strcmp(chart_set[i].music, "song.wav") == 0);
+        CHECK(chart_set[i].keysound_file_count == 2);
+        CHECK(strcmp(chart_set[i].keysound_files[1], "k2.wav") == 0);
+        CHECK_NEAR(chart_set[i].offset, 0.25f, 1e-6f);
+    }
+
+    /* sim_parse returns the first parsed dance-single chart, not a sorted one. */
+    CHECK(parse_str(text, &chart) == SIM_OK);
+    CHECK(strcmp(chart.difficulty, "Edit") == 0);
+    CHECK(chart.meter == 15);
+    CHECK(chart.note_count == 1);
+    CHECK(chart.notes[0].lane == 2);
+}
+
+static void test_ssc_split_timing_overrides_and_fallback(void)
+{
+    const char *text =
+        "#VERSION:0.83;\n"
+        "#TITLE:Split;\n"
+        "#ARTIST:Artist;\n"
+        "#MUSIC:audio.wav;\n"
+        "#OFFSET:0.5;\n"
+        "#BPMS:0=120;\n"
+        "#STOPS:4=1.0;\n"
+        "#KEYSOUNDS:click.wav;\n"
+        "#NOTEDATA:;\n"
+        "#STEPSTYPE:dance-single;\n"
+        "#DIFFICULTY:Hard;\n"
+        "#METER:8;\n"
+        "#BPMS:0=60;\n"
+        "#NOTES:\n"
+        "1000\n"
+        "0000\n"
+        "0000\n"
+        "0000\n"
+        ",\n"
+        "1000\n"
+        "K100\n"
+        "1000\n"
+        "1000\n"
+        ";\n"
+        "#NOTEDATA:;\n"
+        "#STEPSTYPE:dance-single;\n"
+        "#DIFFICULTY:Easy;\n"
+        "#METER:2;\n"
+        "#OFFSET:0;\n"
+        "#BPMS:0=120;\n"
+        "#STOPS:;\n"
+        "#NOTES:\n"
+        "1000\n"
+        "0000\n"
+        "0000\n"
+        "0000\n"
+        ",\n"
+        "K[3]000\n"
+        "0000\n"
+        "0000\n"
+        "0000\n"
+        ";\n"
+        "#NOTEDATA:;\n"
+        "#STEPSTYPE:dance-single;\n"
+        "#DIFFICULTY:Medium;\n"
+        "#METER:5;\n"
+        "#NOTES:\n"
+        "1000\n"
+        "0000\n"
+        "0000\n"
+        "0000\n"
+        ",\n"
+        "1000\n"
+        "1000\n"
+        "0000\n"
+        "0000\n"
+        ";\n";
+    int count = 0;
+
+    CHECK(sim_parse_charts(text, strlen(text), chart_set, SIM_MAX_CHARTS,
+                           &count) == SIM_OK);
+    CHECK(count == 3);
+    CHECK(strcmp(chart_set[0].difficulty, "Easy") == 0);
+    CHECK(strcmp(chart_set[1].difficulty, "Medium") == 0);
+    CHECK(strcmp(chart_set[2].difficulty, "Hard") == 0);
+
+    /* Easy overrides offset, BPMs and stops. */
+    CHECK_NEAR(chart_set[0].offset, 0.0f, 1e-6f);
+    CHECK(chart_set[0].bpm_count == 1);
+    CHECK_NEAR(chart_set[0].bpms[0].bpm, 120.0f, 1e-6f);
+    CHECK(chart_set[0].stop_count == 0);
+    CHECK(chart_set[0].note_count == 1);
+    CHECK_NEAR(chart_set[0].notes[0].time, 0.0f, 1e-5f);
+    CHECK(chart_set[0].keysound_event_count == 1);
+    CHECK(chart_set[0].keysound_events[0].index == 3);
+    CHECK_NEAR(chart_set[0].keysound_events[0].time, 2.0f, 1e-5f);
+
+    /* Medium has no chart timing tags and inherits all globals. */
+    CHECK_NEAR(chart_set[1].offset, 0.5f, 1e-6f);
+    CHECK(chart_set[1].bpm_count == 1);
+    CHECK_NEAR(chart_set[1].bpms[0].bpm, 120.0f, 1e-6f);
+    CHECK(chart_set[1].stop_count == 1);
+    CHECK_NEAR(chart_set[1].stops[0].seconds, 1.0f, 1e-6f);
+    CHECK(chart_set[1].note_count == 3);
+    CHECK_NEAR(chart_set[1].notes[0].time, -0.5f, 1e-5f);
+    CHECK_NEAR(chart_set[1].notes[1].time, 1.5f, 1e-5f);
+    CHECK_NEAR(chart_set[1].notes[2].time, 3.0f, 1e-5f);
+
+    /* Hard overrides BPMs and inherits global offset and stops. */
+    CHECK_NEAR(chart_set[2].offset, 0.5f, 1e-6f);
+    CHECK(chart_set[2].bpm_count == 1);
+    CHECK_NEAR(chart_set[2].bpms[0].bpm, 60.0f, 1e-6f);
+    CHECK(chart_set[2].stop_count == 1);
+    CHECK_NEAR(chart_set[2].stops[0].beat, 4.0f, 1e-6f);
+    CHECK(chart_set[2].note_count == 5);
+    CHECK_NEAR(chart_set[2].notes[0].time, -0.5f, 1e-5f);
+    CHECK_NEAR(chart_set[2].notes[1].time, 3.5f, 1e-5f);
+    CHECK_NEAR(chart_set[2].notes[2].time, 5.5f, 1e-5f);
+    CHECK_NEAR(chart_set[2].notes[3].time, 6.5f, 1e-5f);
+    CHECK_NEAR(chart_set[2].notes[4].time, 7.5f, 1e-5f);
+    CHECK(chart_set[2].keysound_event_count == 1);
+    CHECK_NEAR(chart_set[2].keysound_events[0].time, 5.5f, 1e-5f);
+    for (int i = 0; i < count; i++) {
+        CHECK(chart_set[i].keysound_file_count == 1);
+        CHECK(strcmp(chart_set[i].keysound_files[0], "click.wav") == 0);
+    }
+}
+
+static void test_ssc_version_threshold_ignores_chart_timing(void)
+{
+    const char *old_version =
+        "#VERSION:0.69;\n"
+        "#TITLE:t;\n"
+        "#MUSIC:m.ogg;\n"
+        "#OFFSET:0.25;\n"
+        "#BPMS:0=120;\n"
+        "#STOPS:;\n"
+        "#NOTEDATA:;\n"
+        "#STEPSTYPE:dance-single;\n"
+        "#DIFFICULTY:Easy;\n"
+        "#METER:1;\n"
+        "#OFFSET:1.0;\n"
+        "#BPMS:0=240;\n"
+        "#STOPS:0=2.0;\n"
+        "#NOTES:\n"
+        "1000\n"
+        "0000\n"
+        "0000\n"
+        "0000\n"
+        ",\n"
+        "1000\n"
+        "0000\n"
+        "0000\n"
+        "0000\n"
+        ";\n";
+    CHECK(parse_str(old_version, &chart) == SIM_OK);
+    CHECK_NEAR(chart.offset, 0.25f, 1e-6f);
+    CHECK_NEAR(chart.bpms[0].bpm, 120.0f, 1e-6f);
+    CHECK(chart.stop_count == 0);
+    CHECK_NEAR(chart.notes[0].time, -0.25f, 1e-5f);
+    CHECK_NEAR(chart.notes[1].time, 1.75f, 1e-5f);
+
+    const char *invalid_version =
+        "#VERSION:abc;\n"
+        "#TITLE:t;\n"
+        "#MUSIC:m.ogg;\n"
+        "#OFFSET:0;\n"
+        "#BPMS:0=120;\n"
+        "#STOPS:;\n"
+        "#NOTEDATA:;\n"
+        "#STEPSTYPE:dance-single;\n"
+        "#DIFFICULTY:Easy;\n"
+        "#METER:1;\n"
+        "#OFFSET:1.0;\n"
+        "#BPMS:0=240;\n"
+        "#STOPS:0=2.0;\n"
+        "#NOTES:\n"
+        "1000\n"
+        "0000\n"
+        "0000\n"
+        "0000\n"
+        ",\n"
+        "1000\n"
+        "0000\n"
+        "0000\n"
+        "0000\n"
+        ";\n";
+    CHECK(parse_str(invalid_version, &chart) == SIM_OK);
+    CHECK_NEAR(chart.offset, 0.0f, 1e-6f);
+    CHECK_NEAR(chart.bpms[0].bpm, 120.0f, 1e-6f);
+    CHECK(chart.stop_count == 0);
+    CHECK_NEAR(chart.notes[1].time, 2.0f, 1e-5f);
+
+    const char *absent_version =
+        "#TITLE:t;\n"
+        "#MUSIC:m.ogg;\n"
+        "#BPMS:0=120;\n"
+        "#STOPS:;\n"
+        "#NOTEDATA:;\n"
+        "#STEPSTYPE:dance-single;\n"
+        "#DIFFICULTY:Easy;\n"
+        "#METER:1;\n"
+        "#OFFSET:0.5;\n"
+        "#NOTES:\n"
+        "1000\n"
+        ";\n";
+    CHECK(parse_str(absent_version, &chart) == SIM_OK);
+    CHECK_NEAR(chart.offset, 0.0f, 1e-6f);
+    CHECK_NEAR(chart.notes[0].time, 0.0f, 1e-5f);
+}
+
+static void test_ssc_chart_only_bpms_and_empty_overrides(void)
+{
+    const char *chart_only =
+        "#VERSION:0.83;\n"
+        "#TITLE:t;\n"
+        "#MUSIC:m.ogg;\n"
+        "#BPMS:;\n"
+        "#NOTEDATA:;\n"
+        "#STEPSTYPE:dance-single;\n"
+        "#DIFFICULTY:Hard;\n"
+        "#METER:8;\n"
+        "#BPMS:0=120;\n"
+        "#NOTES:\n"
+        "1000\n"
+        ";\n";
+    CHECK(parse_str(chart_only, &chart) == SIM_OK);
+    CHECK(chart.bpm_count == 1);
+    CHECK_NEAR(chart.bpms[0].bpm, 120.0f, 1e-6f);
+    CHECK(chart.note_count == 1);
+    CHECK_NEAR(chart.notes[0].time, 0.0f, 1e-5f);
+
+    const char *absent_global_bpms =
+        "#VERSION:0.83;\n"
+        "#TITLE:t;\n"
+        "#MUSIC:m.ogg;\n"
+        "#NOTEDATA:;\n"
+        "#STEPSTYPE:dance-single;\n"
+        "#DIFFICULTY:Hard;\n"
+        "#METER:8;\n"
+        "#BPMS:0=180;\n"
+        "#NOTES:\n"
+        "1000\n"
+        "0100\n"
+        ",\n"
+        "0010\n"
+        ";\n";
+    CHECK(parse_str(absent_global_bpms, &chart) == SIM_OK);
+    CHECK(chart.bpm_count == 1);
+    CHECK_NEAR(chart.bpms[0].bpm, 180.0f, 1e-6f);
+    CHECK(chart.note_count == 3);
+    CHECK_NEAR(chart.notes[0].time, 0.0f, 1e-5f);
+    CHECK_NEAR(chart.notes[1].time, 2.0f * 60.0f / 180.0f, 1e-5f);
+    CHECK_NEAR(chart.notes[2].time, 4.0f * 60.0f / 180.0f, 1e-5f);
+
+    const char *empty_chart_bpms =
+        "#VERSION:0.83;\n"
+        "#TITLE:t;\n"
+        "#MUSIC:m.ogg;\n"
+        "#BPMS:0=120;\n"
+        "#NOTEDATA:;\n"
+        "#STEPSTYPE:dance-single;\n"
+        "#DIFFICULTY:Hard;\n"
+        "#METER:8;\n"
+        "#BPMS:;\n"
+        "#NOTES:\n"
+        "1000\n"
+        ";\n";
+    CHECK(parse_str(empty_chart_bpms, &chart) == SIM_ERR_NO_BPM);
+
+    const char *one_chart_without_bpms =
+        "#VERSION:0.83;\n"
+        "#TITLE:t;\n"
+        "#MUSIC:m.ogg;\n"
+        "#BPMS:;\n"
+        "#NOTEDATA:;\n"
+        "#STEPSTYPE:dance-single;\n"
+        "#DIFFICULTY:Hard;\n"
+        "#METER:8;\n"
+        "#BPMS:0=120;\n"
+        "#NOTES:\n"
+        "1000\n"
+        ";\n"
+        "#NOTEDATA:;\n"
+        "#STEPSTYPE:dance-single;\n"
+        "#DIFFICULTY:Easy;\n"
+        "#METER:2;\n"
+        "#NOTES:\n"
+        "1000\n"
+        ";\n";
+    {
+        int count = -1;
+        CHECK(sim_parse_charts(one_chart_without_bpms,
+                               strlen(one_chart_without_bpms), chart_set, 2,
+                               &count) == SIM_ERR_NO_BPM);
+    }
+
+    const char *old_version_empty_override =
+        "#VERSION:0.69;\n"
+        "#TITLE:t;\n"
+        "#MUSIC:m.ogg;\n"
+        "#BPMS:0=120;\n"
+        "#NOTEDATA:;\n"
+        "#STEPSTYPE:dance-single;\n"
+        "#DIFFICULTY:Easy;\n"
+        "#METER:2;\n"
+        "#BPMS:;\n"
+        "#NOTES:\n"
+        "1000\n"
+        ";\n";
+    CHECK(parse_str(old_version_empty_override, &chart) == SIM_OK);
+    CHECK(chart.bpm_count == 1);
+    CHECK_NEAR(chart.bpms[0].bpm, 120.0f, 1e-6f);
+}
+
+static void test_ssc_unsupported_tags_ignored(void)
+{
+    const char *text =
+        "#VERSION:0.83;\n"
+        "#TITLE:Global;\n"
+        "#ARTIST:Artist;\n"
+        "#MUSIC:global.wav;\n"
+        "#OFFSET:0;\n"
+        "#BPMS:0=120;\n"
+        "#STOPS:;\n"
+        "#KEYSOUNDS:global.wav;\n"
+        "#DELAYS:4=1;\n"
+        "#WARPS:8=4;\n"
+        "#TIMESIGNATURES:0=4=4;\n"
+        "#TICKCOUNTS:0=1;\n"
+        "#COMBOS:0=1;\n"
+        "#SPEEDS:0=1=0=0;\n"
+        "#SCROLLS:0=1;\n"
+        "#FAKES:16=1;\n"
+        "#LABELS:0=label;\n"
+        "#ATTACKS:0=1=0=0=None;\n"
+        "#BGCHANGES:0=bg.png=1;\n"
+        "#CREDIT:Credit;\n"
+        "#DESCRIPTION:Description;\n"
+        "#NOTEDATA:;\n"
+        "#STEPSTYPE:dance-single;\n"
+        "#DIFFICULTY:Easy;\n"
+        "#METER:2;\n"
+        "#CHARTNAME:Ignored;\n"
+        "#DESCRIPTION:chart description;\n"
+        "#CREDIT:chart credit;\n"
+        "#RADARVALUES:0,0,0,0,0;\n"
+        "#CHARTSTYLE:style;\n"
+        "#MUSIC:other.wav;\n"
+        "#DELAYS:4=2;\n"
+        "#WARPS:8=4;\n"
+        "#TIMESIGNATURES:0=4=4;\n"
+        "#TICKCOUNTS:0=1;\n"
+        "#COMBOS:0=1;\n"
+        "#SPEEDS:0=1=0=0;\n"
+        "#SCROLLS:0=1;\n"
+        "#FAKES:16=1;\n"
+        "#LABELS:0=label;\n"
+        "#ATTACKS:0=1=0=0=None;\n"
+        "#DISPLAYBPM:*;\n"
+        "#KEYSOUNDS:ignored.wav;\n"
+        "#NOTES2:\n"
+        "99999\n"
+        ";\n"
+        "#NOTES:\n"
+        "1000\n"
+        "0100\n"
+        ";\n";
+    CHECK(parse_str(text, &chart) == SIM_OK);
+    CHECK(strcmp(chart.title, "Global") == 0);
+    CHECK(strcmp(chart.music, "global.wav") == 0);
+    CHECK(strcmp(chart.difficulty, "Easy") == 0);
+    CHECK(chart.meter == 2);
+    CHECK(chart.keysound_file_count == 1);
+    CHECK(strcmp(chart.keysound_files[0], "global.wav") == 0);
+    CHECK(chart.note_count == 2);
+    CHECK(chart.skipped_symbols == 0);
+    CHECK_NEAR(chart.notes[0].time, 0.0f, 1e-5f);
+    CHECK_NEAR(chart.notes[1].time, 1.0f, 1e-5f);
+}
+
+static void test_ssc_note_symbols_and_keysounds(void)
+{
+    const char *text =
+        "#VERSION:0.83;\n"
+        "#TITLE:t;\n"
+        "#MUSIC:m.ogg;\n"
+        "#BPMS:0=120,4=240;\n"
+        "#STOPS:2=1.0;\n"
+        "#KEYSOUNDS:click.wav,beep.ogg;\n"
+        "#NOTEDATA:;\n"
+        "#STEPSTYPE:dance-single;\n"
+        "#DIFFICULTY:Easy;\n"
+        "#METER:2;\n"
+        "#NOTES:\n"
+        "1[5]0[9]0[1]0\n"
+        "2[32767]4[12]F[30]0\n"
+        "3[7]3[8]0[2]0\n"
+        "K[4]1[3]K0\n"
+        ",\n"
+        "0L[8]00\n"
+        "00M[9]0\n"
+        "000F\n"
+        "0000\n"
+        ";\n";
+    CHECK(parse_str(text, &chart) == SIM_OK);
+    CHECK(chart.note_count == 8);
+    CHECK(chart.skipped_symbols == 0);
+    CHECK(chart.keysound_event_count == 2);
+    CHECK(chart.keysound_events[0].index == 4);
+    CHECK_NEAR(chart.keysound_events[0].time, 2.5f, 1e-5f);
+    CHECK(chart.keysound_events[1].index == -1);
+    CHECK_NEAR(chart.keysound_events[1].time, 2.5f, 1e-5f);
+
+    CHECK(chart.notes[0].kind == NOTE_KIND_TAP);
+    CHECK(chart.notes[0].lane == 0);
+    CHECK(chart.notes[0].keysound_index == 5);
+    CHECK_NEAR(chart.notes[0].time, 0.0f, 1e-5f);
+
+    CHECK(chart.notes[1].kind == NOTE_KIND_HOLD);
+    CHECK(chart.notes[1].lane == 0);
+    CHECK(chart.notes[1].keysound_index == 32767);
+    CHECK_NEAR(chart.notes[1].time, 0.5f, 1e-5f);
+    CHECK_NEAR(chart.notes[1].end_time, 1.0f, 1e-5f);
+
+    CHECK(chart.notes[2].kind == NOTE_KIND_ROLL);
+    CHECK(chart.notes[2].lane == 1);
+    CHECK(chart.notes[2].keysound_index == 12);
+    CHECK_NEAR(chart.notes[2].time, 0.5f, 1e-5f);
+    CHECK_NEAR(chart.notes[2].end_time, 1.0f, 1e-5f);
+
+    CHECK(chart.notes[3].kind == NOTE_KIND_FAKE);
+    CHECK(chart.notes[3].lane == 2);
+    CHECK(chart.notes[3].keysound_index == 30);
+    CHECK_NEAR(chart.notes[3].time, 0.5f, 1e-5f);
+
+    CHECK(chart.notes[4].kind == NOTE_KIND_TAP);
+    CHECK(chart.notes[4].lane == 1);
+    CHECK(chart.notes[4].keysound_index == 3);
+    CHECK_NEAR(chart.notes[4].time, 2.5f, 1e-5f);
+
+    CHECK(chart.notes[5].kind == NOTE_KIND_LIFT);
+    CHECK(chart.notes[5].lane == 1);
+    CHECK(chart.notes[5].keysound_index == 8);
+    CHECK_NEAR(chart.notes[5].time, 3.0f, 1e-5f);
+
+    CHECK(chart.notes[6].kind == NOTE_KIND_MINE);
+    CHECK(chart.notes[6].lane == 2);
+    CHECK(chart.notes[6].keysound_index == 9);
+    CHECK_NEAR(chart.notes[6].time, 3.25f, 1e-5f);
+
+    CHECK(chart.notes[7].kind == NOTE_KIND_FAKE);
+    CHECK(chart.notes[7].lane == 3);
+    CHECK(chart.notes[7].keysound_index == -1);
+    CHECK_NEAR(chart.notes[7].time, 3.5f, 1e-5f);
+
+    const char *unclosed =
+        "#VERSION:0.83;\n"
+        "#TITLE:t;\n"
+        "#MUSIC:m.ogg;\n"
+        "#BPMS:0=120;\n"
+        "#NOTEDATA:;\n"
+        "#STEPSTYPE:dance-single;\n"
+        "#DIFFICULTY:Easy;\n"
+        "#METER:2;\n"
+        "#NOTES:\n"
+        "2000\n"
+        "1000\n"
+        "0000\n"
+        "0000\n"
+        ",\n"
+        "0300\n"
+        "0000\n"
+        "0000\n"
+        "0000\n"
+        ";\n";
+    CHECK(parse_str(unclosed, &chart) == SIM_OK);
+    CHECK(chart.note_count == 1);
+    CHECK(chart.skipped_symbols == 2);
+    CHECK(chart.notes[0].kind == NOTE_KIND_TAP);
+    CHECK(chart.notes[0].lane == 0);
+    CHECK_NEAR(chart.notes[0].time, 0.5f, 1e-5f);
+}
+
+static void test_ssc_errors_and_limits(void)
+{
+    const char *no_music =
+        "#VERSION:0.83;\n#TITLE:t;\n#BPMS:0=120;\n"
+        "#NOTEDATA:;\n#STEPSTYPE:dance-single;\n#DIFFICULTY:Easy;\n"
+        "#METER:1;\n#NOTES:\n1000\n;\n";
+    CHECK(parse_str(no_music, &chart) == SIM_ERR_NO_MUSIC);
+
+    const char *no_chart =
+        "#VERSION:0.83;\n#TITLE:t;\n#MUSIC:m.ogg;\n#BPMS:0=120;\n"
+        "#NOTEDATA:;\n#STEPSTYPE:pump-single;\n#DIFFICULTY:Easy;\n"
+        "#METER:1;\n#NOTES:\n1000\n;\n";
+    CHECK(parse_str(no_chart, &chart) == SIM_ERR_NO_CHART);
+
+    const char *empty_text =
+        "#VERSION:0.83;\n#TITLE:t;\n#MUSIC:m.ogg;\n#BPMS:0=120;\n";
+    CHECK(parse_str(empty_text, &chart) == SIM_ERR_NO_CHART);
+
+    const char *missing_semi =
+        "#VERSION:0.83;\n#TITLE:t;\n#MUSIC:m.ogg;\n#BPMS:0=120";
+    CHECK(parse_str(missing_semi, &chart) == SIM_ERR_SYNTAX);
+
+    const char *missing_colon = "#VERSION:0.83;\n#TITLE;\n";
+    CHECK(parse_str(missing_colon, &chart) == SIM_ERR_SYNTAX);
+
+    const char *long_row =
+        "#VERSION:0.83;\n#TITLE:t;\n#MUSIC:m.ogg;\n#BPMS:0=120;\n"
+        "#NOTEDATA:;\n#STEPSTYPE:dance-single;\n#DIFFICULTY:Easy;\n"
+        "#METER:1;\n#NOTES:\n11111\n;\n";
+    CHECK(parse_str(long_row, &chart) == SIM_ERR_SYNTAX);
+
+    const char *bad_global_offset =
+        "#VERSION:0.83;\n#TITLE:t;\n#MUSIC:m.ogg;\n#BPMS:0=120;\n"
+        "#OFFSET:abc;\n#NOTEDATA:;\n#STEPSTYPE:dance-single;\n"
+        "#DIFFICULTY:Easy;\n#METER:1;\n#NOTES:\n1000\n;\n";
+    CHECK(parse_str(bad_global_offset, &chart) == SIM_ERR_BAD_VALUE);
+
+    const char *bad_chart_bpm =
+        "#VERSION:0.83;\n#TITLE:t;\n#MUSIC:m.ogg;\n#BPMS:0=120;\n"
+        "#NOTEDATA:;\n#STEPSTYPE:dance-single;\n#DIFFICULTY:Easy;\n"
+        "#METER:1;\n#BPMS:0=0;\n#NOTES:\n1000\n;\n";
+    CHECK(parse_str(bad_chart_bpm, &chart) == SIM_ERR_BAD_VALUE);
+
+    const char *bad_chart_stops =
+        "#VERSION:0.83;\n#TITLE:t;\n#MUSIC:m.ogg;\n#BPMS:0=120;\n"
+        "#NOTEDATA:;\n#STEPSTYPE:dance-single;\n#DIFFICULTY:Easy;\n"
+        "#METER:1;\n#STOPS:0;\n#NOTES:\n1000\n;\n";
+    CHECK(parse_str(bad_chart_stops, &chart) == SIM_ERR_BAD_VALUE);
+
+    static char text[65536];
+    size_t used = 0;
+    used += (size_t)snprintf(
+        text + used, sizeof text - used,
+        "#VERSION:0.83;\n#TITLE:t;\n#MUSIC:m.ogg;\n#BPMS:0=120;\n"
+        "#NOTEDATA:;\n#STEPSTYPE:dance-single;\n#DIFFICULTY:Easy;\n"
+        "#METER:1;\n#NOTES:\n");
+    for (int m = 0; m < CHART_MAX_NOTES / 4; m++) {
+        if (m > 0) {
+            used += (size_t)snprintf(text + used, sizeof text - used, ",\n");
+        }
+        used += (size_t)snprintf(text + used, sizeof text - used, "1111");
+    }
+    snprintf(text + used, sizeof text - used, "\n;\n");
+    CHECK(parse_str(text, &chart) == SIM_OK);
+    CHECK(chart.note_count == CHART_MAX_NOTES);
+
+    used = 0;
+    used += (size_t)snprintf(
+        text + used, sizeof text - used,
+        "#VERSION:0.83;\n#TITLE:t;\n#MUSIC:m.ogg;\n#BPMS:0=120;\n"
+        "#NOTEDATA:;\n#STEPSTYPE:dance-single;\n#DIFFICULTY:Easy;\n"
+        "#METER:1;\n#NOTES:\n");
+    for (int m = 0; m < CHART_MAX_NOTES / 4 + 1; m++) {
+        if (m > 0) {
+            used += (size_t)snprintf(text + used, sizeof text - used, ",\n");
+        }
+        used += (size_t)snprintf(text + used, sizeof text - used, "1111");
+    }
+    snprintf(text + used, sizeof text - used, "\n;\n");
+    CHECK(parse_str(text, &chart) == SIM_ERR_TOO_MANY_NOTES);
+
+    used = 0;
+    used += (size_t)snprintf(
+        text + used, sizeof text - used,
+        "#VERSION:0.83;\n#TITLE:t;\n#MUSIC:m.ogg;\n#BPMS:0=120;\n"
+        "#NOTEDATA:;\n#STEPSTYPE:dance-single;\n#DIFFICULTY:Easy;\n"
+        "#METER:1;\n#NOTES:\n");
+    for (int i = 0; i <= SIM_MAX_KEYSOUND_EVENTS; i++) {
+        used += (size_t)snprintf(text + used, sizeof text - used, "K\n");
+    }
+    snprintf(text + used, sizeof text - used, ";\n");
+    CHECK(parse_str(text, &chart) == SIM_ERR_TOO_MANY_EVENTS);
+
+    used = 0;
+    used += (size_t)snprintf(
+        text + used, sizeof text - used,
+        "#VERSION:0.83;\n#TITLE:t;\n#MUSIC:m.ogg;\n#BPMS:");
+    for (int i = 0; i <= SIM_MAX_BPM_SEGMENTS; i++) {
+        used += (size_t)snprintf(text + used, sizeof text - used, "%s%d=120",
+                                 i == 0 ? "" : ",", i);
+    }
+    used += (size_t)snprintf(
+        text + used, sizeof text - used,
+        ";\n#NOTEDATA:;\n#STEPSTYPE:dance-single;\n#DIFFICULTY:Easy;\n"
+        "#METER:1;\n#NOTES:\n1000\n;\n");
+    CHECK(parse_str(text, &chart) == SIM_ERR_TOO_MANY_EVENTS);
+}
+
+static void test_ssc_chart_limit(void)
+{
+    static char text[16384];
+    size_t used = 0;
+    int count = -1;
+
+    used += (size_t)snprintf(
+        text + used, sizeof text - used,
+        "#VERSION:0.83;\n#TITLE:t;\n#MUSIC:m.ogg;\n#BPMS:0=120;\n");
+    for (int i = 0; i < SIM_MAX_CHARTS + 2; i++) {
+        used += (size_t)snprintf(
+            text + used, sizeof text - used,
+            "#NOTEDATA:;\n#STEPSTYPE:dance-single;\n#DIFFICULTY:Hard;\n"
+            "#METER:%d;\n#NOTES:\n1000\n;\n",
+            i + 1);
+    }
+    CHECK(sim_parse_charts(text, used, chart_set, SIM_MAX_CHARTS, &count) ==
+          SIM_OK);
+    CHECK(count == SIM_MAX_CHARTS);
+    CHECK(chart_set[SIM_MAX_CHARTS - 1].meter == SIM_MAX_CHARTS);
+    CHECK(parse_str(text, &chart) == SIM_OK);
+    CHECK(chart.meter == 1);
+
+    CHECK(sim_parse_charts(text, used, chart_set, 2, &count) == SIM_OK);
+    CHECK(count == 2);
+    CHECK(chart_set[0].meter == 1);
+    CHECK(chart_set[1].meter == 2);
+}
+
 int main(void)
 {
     run_test("metadata_and_music_basename", test_metadata_and_music_basename);
@@ -1542,6 +2310,22 @@ int main(void)
     run_test("multiple_charts_ordering_and_metadata",
              test_multiple_charts_ordering_and_metadata);
     run_test("multiple_charts_limit", test_multiple_charts_limit);
+    run_test("ssc_global_metadata_and_raw_notes",
+             test_ssc_global_metadata_and_raw_notes);
+    run_test("ssc_chart_blocks_filtering_and_order",
+             test_ssc_chart_blocks_filtering_and_order);
+    run_test("ssc_split_timing_overrides_and_fallback",
+             test_ssc_split_timing_overrides_and_fallback);
+    run_test("ssc_version_threshold_ignores_chart_timing",
+             test_ssc_version_threshold_ignores_chart_timing);
+    run_test("ssc_chart_only_bpms_and_empty_overrides",
+             test_ssc_chart_only_bpms_and_empty_overrides);
+    run_test("ssc_unsupported_tags_ignored",
+             test_ssc_unsupported_tags_ignored);
+    run_test("ssc_note_symbols_and_keysounds",
+             test_ssc_note_symbols_and_keysounds);
+    run_test("ssc_errors_and_limits", test_ssc_errors_and_limits);
+    run_test("ssc_chart_limit", test_ssc_chart_limit);
 
     printf("%d tests run, %d failures\n", tests_run, failures);
     return failures == 0 ? 0 : 1;

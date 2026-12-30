@@ -1250,12 +1250,14 @@ static void start_scenario(void)
                strcmp(g_scenario, "countdown") == 0 ||
                strcmp(g_scenario, "settings") == 0 ||
                strcmp(g_scenario, "sustained") == 0 ||
-               strcmp(g_scenario, "specials") == 0) {
+               strcmp(g_scenario, "specials") == 0 ||
+               strcmp(g_scenario, "ssc") == 0) {
         if (strcmp(g_scenario, "audio") == 0) {
             g_phase = PHASE_AUDIO_WAIT_LIST;
         } else if (strcmp(g_scenario, "play") == 0 ||
                    strcmp(g_scenario, "sustained") == 0 ||
-                   strcmp(g_scenario, "specials") == 0) {
+                   strcmp(g_scenario, "specials") == 0 ||
+                   strcmp(g_scenario, "ssc") == 0) {
             g_phase = PHASE_PLAY_WAIT_LIST;
         } else if (strcmp(g_scenario, "difficulty") == 0) {
             g_phase = PHASE_DIFF_WAIT_LIST;
@@ -1309,7 +1311,8 @@ void testmode_tick(void)
                       strcmp(g_scenario, "pause") == 0 ||
                       strcmp(g_scenario, "failure") == 0 ||
                       strcmp(g_scenario, "sustained") == 0 ||
-                      strcmp(g_scenario, "specials") == 0;
+                      strcmp(g_scenario, "specials") == 0 ||
+                      strcmp(g_scenario, "ssc") == 0;
         int limit = is_long ? TEST_PLAY_TIMEOUT_FRAMES * 2 : TEST_TIMEOUT_FRAMES;
 
         if (g_frames > limit) {
@@ -1336,7 +1339,8 @@ void testmode_tick(void)
         step_audio();
     } else if (strcmp(g_scenario, "play") == 0 ||
                strcmp(g_scenario, "sustained") == 0 ||
-               strcmp(g_scenario, "specials") == 0) {
+               strcmp(g_scenario, "specials") == 0 ||
+               strcmp(g_scenario, "ssc") == 0) {
         step_play();
     } else if (strcmp(g_scenario, "difficulty") == 0) {
         step_difficulty();

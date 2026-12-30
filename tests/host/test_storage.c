@@ -52,6 +52,22 @@ static const char *const SIMPLE_SM =
     "0001\n"
     ";\n";
 
+static const char *const SIMPLE_SSC =
+    "#VERSION:0.83;\n"
+    "#TITLE:%s;\n"
+    "#ARTIST:%s;\n"
+    "#MUSIC:%s;\n"
+    "#OFFSET:0;\n"
+    "#BPMS:0=120;\n"
+    "#STOPS:;\n"
+    "#NOTEDATA:;\n"
+    "#STEPSTYPE:dance-single;\n"
+    "#DIFFICULTY:Easy;\n"
+    "#METER:1;\n"
+    "#NOTES:\n"
+    "1000\n"
+    ";\n";
+
 static int make_dirs(const char *path)
 {
     char buffer[512];
@@ -109,6 +125,29 @@ static int write_song(const char *root, const char *pack, const char *song,
     snprintf(sm_path, sizeof(sm_path), "%s/%s.sm", dir, song);
     snprintf(content, sizeof(content), SIMPLE_SM, title, artist, music);
     return write_text_file(sm_path, content);
+}
+
+static int write_song_file(const char *root, const char *pack,
+                           const char *song, const char *filename,
+                           const char *content)
+{
+    char dir[512];
+    char path[512];
+    int written;
+
+    written = snprintf(dir, sizeof(dir), "%s/D2R/SONGS/%s/%s", root, pack,
+                       song);
+    if (written < 0 || (size_t)written >= sizeof(dir)) {
+        return 0;
+    }
+    if (!make_dirs(dir)) {
+        return 0;
+    }
+    written = snprintf(path, sizeof(path), "%s/%s", dir, filename);
+    if (written < 0 || (size_t)written >= sizeof(path)) {
+        return 0;
+    }
+    return write_text_file(path, content);
 }
 
 static void remove_tree(const char *path)
@@ -248,6 +287,95 @@ static void test_combined_root_scan(void)
     remove_tree(base);
 }
 
+static void test_ssc_scan_and_preference(void)
+{
+    char base[] = "/tmp/d2r-storage-XXXXXX";
+    char usb[256];
+    const char *roots[1];
+    char content[512];
+    const SongEntry *song;
+
+    if (!mkdtemp(base)) {
+        CHECK(0);
+        return;
+    }
+    snprintf(usb, sizeof(usb), "%s/usb", base);
+
+    snprintf(content, sizeof(content), SIMPLE_SSC, "Ssc Title",
+             "Artist Only", "only.wav");
+    CHECK(write_song_file(usb, "Pack", "SscOnly", "SscOnly.ssc", content));
+
+    snprintf(content, sizeof(content), SIMPLE_SSC, "Ssc Title",
+             "Artist Both", "both.wav");
+    CHECK(write_song_file(usb, "Pack", "Both", "Both.ssc", content));
+    snprintf(content, sizeof(content), SIMPLE_SM, "Sm Title", "Sm Artist",
+             "sm.wav");
+    CHECK(write_song_file(usb, "Pack", "Both", "Both.sm", content));
+
+    snprintf(content, sizeof(content), SIMPLE_SSC, "Upper Ssc", "Upper Artist",
+             "upper.wav");
+    CHECK(write_song_file(usb, "Pack", "Upper", "UPPER.SSC", content));
+
+    CHECK(write_song_file(usb, "Pack", "Invalid", "Invalid.ssc",
+                          "not a simfile\n"));
+    snprintf(content, sizeof(content), SIMPLE_SM, "Sm Fallback", "Sm Artist",
+             "sm.wav");
+    CHECK(write_song_file(usb, "Pack", "Invalid", "Invalid.sm", content));
+
+    snprintf(content, sizeof(content), SIMPLE_SSC, "Lower", "Ssc Lower",
+             "lower.wav");
+    CHECK(write_song_file(usb, "Pack", "MultiSsc", "a.ssc", content));
+    snprintf(content, sizeof(content), SIMPLE_SSC, "A", "Ssc A", "a.wav");
+    CHECK(write_song_file(usb, "Pack", "MultiSsc", "A.ssc", content));
+    snprintf(content, sizeof(content), SIMPLE_SSC, "B", "Ssc B", "b.wav");
+    CHECK(write_song_file(usb, "Pack", "MultiSsc", "b.ssc", content));
+
+    snprintf(content, sizeof(content), SIMPLE_SM, "Z", "Sm Z", "z.wav");
+    CHECK(write_song_file(usb, "Pack", "MultiSm", "z.sm", content));
+    snprintf(content, sizeof(content), SIMPLE_SM, "B", "Sm B", "b.wav");
+    CHECK(write_song_file(usb, "Pack", "MultiSm", "B.sm", content));
+
+    roots[0] = usb;
+    storage_scan_roots(roots, 1);
+    CHECK(storage_count() == 6);
+
+    song = storage_song(0);
+    CHECK(song != NULL && strcmp(song->title, "A") == 0);
+    CHECK(song != NULL && strcmp(song->sm_name, "A.ssc") == 0);
+    CHECK(song != NULL && strcmp(song->artist, "Ssc A") == 0);
+    CHECK(song != NULL && strcmp(song->music, "a.wav") == 0);
+
+    song = storage_song(1);
+    CHECK(song != NULL && strcmp(song->title, "B") == 0);
+    CHECK(song != NULL && strcmp(song->sm_name, "B.sm") == 0);
+    CHECK(song != NULL && strcmp(song->artist, "Sm B") == 0);
+    CHECK(song != NULL && strcmp(song->music, "b.wav") == 0);
+
+    song = storage_song(2);
+    CHECK(song != NULL && strcmp(song->title, "Invalid") == 0);
+    CHECK(song != NULL && strcmp(song->sm_name, "Invalid.ssc") == 0);
+    CHECK(song != NULL && song->artist[0] == '\0');
+    CHECK(song != NULL && song->music[0] == '\0');
+
+    song = storage_song(3);
+    CHECK(song != NULL && strcmp(song->title, "Ssc Title") == 0);
+    CHECK(song != NULL && strcmp(song->artist, "Artist Both") == 0);
+    CHECK(song != NULL && strcmp(song->music, "both.wav") == 0);
+    CHECK(song != NULL && strcmp(song->sm_name, "Both.ssc") == 0);
+
+    song = storage_song(4);
+    CHECK(song != NULL && strcmp(song->title, "Ssc Title") == 0);
+    CHECK(song != NULL && strcmp(song->artist, "Artist Only") == 0);
+    CHECK(song != NULL && strcmp(song->music, "only.wav") == 0);
+    CHECK(song != NULL && strcmp(song->sm_name, "SscOnly.ssc") == 0);
+
+    song = storage_song(5);
+    CHECK(song != NULL && strcmp(song->title, "Upper Ssc") == 0);
+    CHECK(song != NULL && strcmp(song->sm_name, "UPPER.SSC") == 0);
+
+    remove_tree(base);
+}
+
 static void test_large_combined_library(void)
 {
     char base[] = "/tmp/d2r-storage-XXXXXX";
@@ -285,6 +413,7 @@ int main(void)
 {
     run_test("default_roots", test_default_roots);
     run_test("combined_root_scan", test_combined_root_scan);
+    run_test("ssc_scan_and_preference", test_ssc_scan_and_preference);
     run_test("large_combined_library", test_large_combined_library);
 
     printf("%d tests run, %d failures\n", tests_run, failures);

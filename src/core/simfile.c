@@ -15,6 +15,38 @@ typedef struct {
     int count;
 } Row;
 
+typedef struct {
+    const char *name_begin;
+    const char *name_end;
+    const char *value_begin;
+    const char *value_end;
+} Tag;
+
+typedef enum {
+    TAG_OK = 0,
+    TAG_EOF,
+    TAG_SYNTAX
+} TagResult;
+
+typedef struct {
+    float offset;
+    BpmSegment bpms[SIM_MAX_BPM_SEGMENTS];
+    int bpm_count;
+    StopSegment stops[SIM_MAX_STOPS];
+    int stop_count;
+} Timing;
+
+typedef struct {
+    bool active;
+    bool is_dance;
+    bool has_offset;
+    bool has_bpms;
+    bool has_stops;
+    char difficulty[SIM_DIFFICULTY_LEN];
+    int meter;
+    Timing timing;
+} SscBlock;
+
 static bool is_space(char ch)
 {
     return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == '\v' ||
@@ -81,6 +113,64 @@ static int cursor_next(Cursor *cur)
         return (unsigned char)*cur->p++;
     }
     return -1;
+}
+
+/* Reads the next #NAME:value; tag, skipping comments and non-tag text. */
+static TagResult next_tag(const char **cursor, const char *end, Tag *tag)
+{
+    const char *p = *cursor;
+
+    while (p < end) {
+        if (is_space(*p)) {
+            p++;
+            continue;
+        }
+        if (p + 1 < end && p[0] == '/' && p[1] == '/') {
+            p += 2;
+            while (p < end && *p != '\n') {
+                p++;
+            }
+            continue;
+        }
+        if (*p != '#') {
+            p++;
+            continue;
+        }
+        p++;
+        tag->name_begin = p;
+        while (p < end && *p != ':' && *p != ';' && *p != '\n' && *p != '\r') {
+            p++;
+        }
+        if (p >= end || *p != ':') {
+            *cursor = p;
+            return TAG_SYNTAX;
+        }
+        tag->name_end = p;
+        p++;
+        tag->value_begin = p;
+        Cursor scan = { p, end };
+        const char *semi = NULL;
+        for (;;) {
+            int ch = cursor_next(&scan);
+            if (ch < 0) {
+                break;
+            }
+            if (ch == ';') {
+                semi = scan.p - 1;
+                break;
+            }
+        }
+        if (semi == NULL) {
+            *cursor = p;
+            return TAG_SYNTAX;
+        }
+        tag->value_end = semi;
+        p = semi + 1;
+        *cursor = p;
+        return TAG_OK;
+    }
+    *cursor = p;
+    return TAG_EOF;
 }
 
 /* Copies the trimmed, comment-stripped value into dst, truncating and keeping
@@ -214,56 +304,146 @@ static bool parse_pair(char *token, float *a, float *b)
     return parse_float(token, a) && parse_float(eq + 1, b);
 }
 
-static SimError add_bpm(Chart *out, float beat, float bpm)
+static SimError add_bpm(BpmSegment *bpms, int *count, float beat, float bpm)
 {
     if (!(bpm > 0.0f)) {
         return SIM_ERR_BAD_VALUE;
     }
-    for (int i = 0; i < out->bpm_count; i++) {
-        if (out->bpms[i].beat == beat) {
+    for (int i = 0; i < *count; i++) {
+        if (bpms[i].beat == beat) {
             /* Duplicate beat: the last entry wins. */
-            out->bpms[i].bpm = bpm;
+            bpms[i].bpm = bpm;
             return SIM_OK;
         }
     }
-    if (out->bpm_count >= SIM_MAX_BPM_SEGMENTS) {
+    if (*count >= SIM_MAX_BPM_SEGMENTS) {
         return SIM_ERR_TOO_MANY_EVENTS;
     }
-    int pos = out->bpm_count;
-    while (pos > 0 && out->bpms[pos - 1].beat > beat) {
-        out->bpms[pos] = out->bpms[pos - 1];
+    int pos = *count;
+    while (pos > 0 && bpms[pos - 1].beat > beat) {
+        bpms[pos] = bpms[pos - 1];
         pos--;
     }
-    out->bpms[pos].beat = beat;
-    out->bpms[pos].bpm = bpm;
-    out->bpm_count++;
+    bpms[pos].beat = beat;
+    bpms[pos].bpm = bpm;
+    (*count)++;
     return SIM_OK;
 }
 
-static SimError add_stop(Chart *out, float beat, float seconds)
+static SimError add_stop(StopSegment *stops, int *count, float beat,
+                         float seconds)
 {
     if (beat < 0.0f) {
         /* Negative-beat stops are ignored in v1. */
         return SIM_OK;
     }
-    for (int i = 0; i < out->stop_count; i++) {
-        if (out->stops[i].beat == beat) {
-            out->stops[i].seconds += seconds;
+    for (int i = 0; i < *count; i++) {
+        if (stops[i].beat == beat) {
+            stops[i].seconds += seconds;
             return SIM_OK;
         }
     }
-    if (out->stop_count >= SIM_MAX_STOPS) {
+    if (*count >= SIM_MAX_STOPS) {
         return SIM_ERR_TOO_MANY_EVENTS;
     }
-    int pos = out->stop_count;
-    while (pos > 0 && out->stops[pos - 1].beat > beat) {
-        out->stops[pos] = out->stops[pos - 1];
+    int pos = *count;
+    while (pos > 0 && stops[pos - 1].beat > beat) {
+        stops[pos] = stops[pos - 1];
         pos--;
     }
-    out->stops[pos].beat = beat;
-    out->stops[pos].seconds = seconds;
-    out->stop_count++;
+    stops[pos].beat = beat;
+    stops[pos].seconds = seconds;
+    (*count)++;
     return SIM_OK;
+}
+
+static SimError parse_offset_tag(const char *begin, const char *end,
+                                 float *out)
+{
+    char buf[64];
+    float value = 0.0f;
+
+    if (copy_value(begin, end, buf, sizeof buf) || !parse_float(buf, &value)) {
+        return SIM_ERR_BAD_VALUE;
+    }
+    *out = value;
+    return SIM_OK;
+}
+
+static SimError parse_bpms_tag(const char *begin, const char *end,
+                               BpmSegment *bpms, int *count)
+{
+    Cursor seg_cur = { begin, end };
+    char token[64];
+    bool too_long = false;
+
+    while (next_segment(&seg_cur, token, sizeof token, &too_long)) {
+        if (too_long) {
+            return SIM_ERR_BAD_VALUE;
+        }
+        if (token[0] == '\0') {
+            continue;
+        }
+        float beat = 0.0f;
+        float bpm = 0.0f;
+        if (!parse_pair(token, &beat, &bpm)) {
+            return SIM_ERR_BAD_VALUE;
+        }
+        SimError err = add_bpm(bpms, count, beat, bpm);
+        if (err != SIM_OK) {
+            return err;
+        }
+    }
+    return SIM_OK;
+}
+
+static SimError parse_stops_tag(const char *begin, const char *end,
+                                StopSegment *stops, int *count)
+{
+    Cursor seg_cur = { begin, end };
+    char token[64];
+    bool too_long = false;
+
+    while (next_segment(&seg_cur, token, sizeof token, &too_long)) {
+        if (too_long) {
+            return SIM_ERR_BAD_VALUE;
+        }
+        if (token[0] == '\0') {
+            continue;
+        }
+        float beat = 0.0f;
+        float seconds = 0.0f;
+        if (!parse_pair(token, &beat, &seconds)) {
+            return SIM_ERR_BAD_VALUE;
+        }
+        SimError err = add_stop(stops, count, beat, seconds);
+        if (err != SIM_OK) {
+            return err;
+        }
+    }
+    return SIM_OK;
+}
+
+static void parse_keysounds_tag(const char *begin, const char *end,
+                                char files[][SIM_KEYSOUND_NAME_LEN],
+                                int *count)
+{
+    Cursor ks_cur = { begin, end };
+    char token[SIM_KEYSOUND_NAME_LEN];
+    bool too_long = false;
+
+    while (next_segment(&ks_cur, token, sizeof token, &too_long)) {
+        if (token[0] == '\0') {
+            continue;
+        }
+        if (*count >= SIM_MAX_KEYSOUNDS) {
+            continue;
+        }
+        int index = (*count)++;
+        size_t length = strlen(token) + 1;
+
+        memcpy(files[index], token, length);
+    }
 }
 
 /* Parses the body of a bracket keysound suffix after the opening '['. A
@@ -633,6 +813,291 @@ static void sort_charts(Chart *charts, int count)
     }
 }
 
+static void copy_chart_metadata(Chart *dst, const Chart *src)
+{
+    memcpy(dst->title, src->title, sizeof dst->title);
+    memcpy(dst->artist, src->artist, sizeof dst->artist);
+    memcpy(dst->music, src->music, sizeof dst->music);
+    memcpy(dst->keysound_files, src->keysound_files,
+           sizeof dst->keysound_files);
+    dst->keysound_file_count = src->keysound_file_count;
+}
+
+static void map_chart_times(Chart *chart)
+{
+    for (int note = 0; note < chart->note_count; note++) {
+        Note *entry = &chart->notes[note];
+
+        entry->time = chart_beat_to_time(chart, entry->time);
+        entry->end_time = chart_beat_to_time(chart, entry->end_time);
+    }
+    for (int event = 0; event < chart->keysound_event_count; event++) {
+        KeySoundEvent *entry = &chart->keysound_events[event];
+
+        entry->time = chart_beat_to_time(chart, entry->time);
+    }
+}
+
+static bool is_ssc_text(const char *text, size_t len)
+{
+    const char *p = text;
+    const char *end = text + len;
+    Tag tag;
+
+    for (;;) {
+        TagResult result = next_tag(&p, end, &tag);
+
+        if (result != TAG_OK) {
+            return false;
+        }
+        if (span_equals_ci(tag.name_begin, tag.name_end, "notedata")) {
+            return true;
+        }
+    }
+}
+
+static void reset_ssc_block(SscBlock *block)
+{
+    block->active = true;
+    block->is_dance = false;
+    block->has_offset = false;
+    block->has_bpms = false;
+    block->has_stops = false;
+    memset(block->difficulty, 0, sizeof block->difficulty);
+    block->meter = 0;
+    block->timing.offset = 0.0f;
+    block->timing.bpm_count = 0;
+    block->timing.stop_count = 0;
+}
+
+static SimError finalize_ssc_block(SscBlock *block, const Timing *global,
+                                   bool split_timing, Chart *out,
+                                   int max_charts, int *chart_count,
+                                   const char *notes_begin,
+                                   const char *notes_end)
+{
+    Chart *chart;
+    bool use_chart_timing;
+
+    if (!block->is_dance || *chart_count >= max_charts) {
+        return SIM_OK;
+    }
+    chart = &out[*chart_count];
+    if (*chart_count > 0) {
+        copy_chart_metadata(chart, &out[0]);
+    }
+    memcpy(chart->difficulty, block->difficulty, sizeof chart->difficulty);
+    chart->meter = block->meter;
+
+    use_chart_timing = split_timing &&
+                       (block->has_offset || block->has_bpms ||
+                        block->has_stops);
+    if (use_chart_timing && block->has_offset) {
+        chart->offset = block->timing.offset;
+    } else {
+        chart->offset = global->offset;
+    }
+    if (use_chart_timing && block->has_bpms) {
+        chart->bpm_count = block->timing.bpm_count;
+        if (chart->bpm_count > 0) {
+            memcpy(chart->bpms, block->timing.bpms,
+                   sizeof(BpmSegment) * (size_t)chart->bpm_count);
+        }
+    } else {
+        chart->bpm_count = global->bpm_count;
+        if (chart->bpm_count > 0) {
+            memcpy(chart->bpms, global->bpms,
+                   sizeof(BpmSegment) * (size_t)chart->bpm_count);
+        }
+    }
+    if (use_chart_timing && block->has_stops) {
+        chart->stop_count = block->timing.stop_count;
+        if (chart->stop_count > 0) {
+            memcpy(chart->stops, block->timing.stops,
+                   sizeof(StopSegment) * (size_t)chart->stop_count);
+        }
+    } else {
+        chart->stop_count = global->stop_count;
+        if (chart->stop_count > 0) {
+            memcpy(chart->stops, global->stops,
+                   sizeof(StopSegment) * (size_t)chart->stop_count);
+        }
+    }
+
+    SimError err = parse_note_data(chart, notes_begin, notes_end);
+    if (err != SIM_OK) {
+        return err;
+    }
+    (*chart_count)++;
+    return SIM_OK;
+}
+
+static SimError parse_ssc_body(const char *text, size_t len, Chart *out,
+                               int max_charts, int *out_count)
+{
+    const char *end = text + len;
+    const char *p = text;
+    Timing global;
+    SscBlock block;
+    float version = 0.0f;
+    bool seen_notedata = false;
+    int count = 0;
+    Tag tag;
+
+    global.offset = 0.0f;
+    global.bpm_count = 0;
+    global.stop_count = 0;
+    block.active = false;
+
+    for (;;) {
+        TagResult result = next_tag(&p, end, &tag);
+
+        if (result == TAG_EOF) {
+            break;
+        }
+        if (result == TAG_SYNTAX) {
+            return SIM_ERR_SYNTAX;
+        }
+        if (!seen_notedata) {
+            if (span_equals_ci(tag.name_begin, tag.name_end, "notedata")) {
+                seen_notedata = true;
+                reset_ssc_block(&block);
+            } else if (span_equals_ci(tag.name_begin, tag.name_end,
+                                      "title")) {
+                copy_value(tag.value_begin, tag.value_end, out[0].title,
+                           sizeof out[0].title);
+            } else if (span_equals_ci(tag.name_begin, tag.name_end,
+                                      "artist")) {
+                copy_value(tag.value_begin, tag.value_end, out[0].artist,
+                           sizeof out[0].artist);
+            } else if (span_equals_ci(tag.name_begin, tag.name_end,
+                                      "music")) {
+                const char *base =
+                    music_basename(tag.value_begin, tag.value_end);
+
+                copy_value(base, tag.value_end, out[0].music,
+                           sizeof out[0].music);
+            } else if (span_equals_ci(tag.name_begin, tag.name_end,
+                                      "offset")) {
+                SimError err = parse_offset_tag(tag.value_begin,
+                                                tag.value_end, &global.offset);
+
+                if (err != SIM_OK) {
+                    return err;
+                }
+            } else if (span_equals_ci(tag.name_begin, tag.name_end, "bpms")) {
+                SimError err = parse_bpms_tag(
+                    tag.value_begin, tag.value_end, global.bpms,
+                    &global.bpm_count);
+
+                if (err != SIM_OK) {
+                    return err;
+                }
+            } else if (span_equals_ci(tag.name_begin, tag.name_end,
+                                      "stops")) {
+                SimError err = parse_stops_tag(
+                    tag.value_begin, tag.value_end, global.stops,
+                    &global.stop_count);
+
+                if (err != SIM_OK) {
+                    return err;
+                }
+            } else if (span_equals_ci(tag.name_begin, tag.name_end,
+                                      "keysounds")) {
+                parse_keysounds_tag(tag.value_begin, tag.value_end,
+                                    out[0].keysound_files,
+                                    &out[0].keysound_file_count);
+            } else if (span_equals_ci(tag.name_begin, tag.name_end,
+                                      "version")) {
+                char buf[64];
+                float value = 0.0f;
+
+                if (!copy_value(tag.value_begin, tag.value_end, buf,
+                                sizeof buf) &&
+                    parse_float(buf, &value)) {
+                    version = value;
+                } else {
+                    version = 0.0f;
+                }
+            }
+            continue;
+        }
+        if (span_equals_ci(tag.name_begin, tag.name_end, "notedata")) {
+            reset_ssc_block(&block);
+            continue;
+        }
+        if (!block.active) {
+            continue;
+        }
+        if (span_equals_ci(tag.name_begin, tag.name_end, "stepstype")) {
+            char type_buf[32];
+
+            copy_value(tag.value_begin, tag.value_end, type_buf,
+                       sizeof type_buf);
+            block.is_dance = str_equals_ci(type_buf, "dance-single");
+        } else if (span_equals_ci(tag.name_begin, tag.name_end,
+                                  "difficulty")) {
+            copy_value(tag.value_begin, tag.value_end, block.difficulty,
+                       sizeof block.difficulty);
+        } else if (span_equals_ci(tag.name_begin, tag.name_end, "meter")) {
+            block.meter = parse_meter(tag.value_begin, tag.value_end);
+        } else if (span_equals_ci(tag.name_begin, tag.name_end, "offset")) {
+            SimError err = parse_offset_tag(tag.value_begin, tag.value_end,
+                                            &block.timing.offset);
+
+            if (err != SIM_OK) {
+                return err;
+            }
+            block.has_offset = true;
+        } else if (span_equals_ci(tag.name_begin, tag.name_end, "bpms")) {
+            SimError err = parse_bpms_tag(
+                tag.value_begin, tag.value_end, block.timing.bpms,
+                &block.timing.bpm_count);
+
+            if (err != SIM_OK) {
+                return err;
+            }
+            block.has_bpms = true;
+        } else if (span_equals_ci(tag.name_begin, tag.name_end, "stops")) {
+            SimError err = parse_stops_tag(
+                tag.value_begin, tag.value_end, block.timing.stops,
+                &block.timing.stop_count);
+
+            if (err != SIM_OK) {
+                return err;
+            }
+            block.has_stops = true;
+        } else if (span_equals_ci(tag.name_begin, tag.name_end, "notes")) {
+            SimError err = finalize_ssc_block(
+                &block, &global, version >= 0.70f, out, max_charts, &count,
+                tag.value_begin, tag.value_end);
+
+            if (err != SIM_OK) {
+                return err;
+            }
+            block.active = false;
+        }
+    }
+
+    if (out[0].music[0] == '\0') {
+        return SIM_ERR_NO_MUSIC;
+    }
+    if (count == 0) {
+        return SIM_ERR_NO_CHART;
+    }
+    for (int index = 0; index < count; index++) {
+        if (out[index].bpm_count == 0) {
+            return SIM_ERR_NO_BPM;
+        }
+    }
+    for (int index = 0; index < count; index++) {
+        map_chart_times(&out[index]);
+    }
+    sort_charts(out, count);
+    *out_count = count;
+    return SIM_OK;
+}
+
 static SimError parse_song(const char *text, size_t len, Chart *out,
                            int max_charts, int *out_count)
 {
@@ -653,53 +1118,25 @@ static SimError parse_song(const char *text, size_t len, Chart *out,
     memset(out, 0, sizeof(Chart) * (size_t)max_charts);
 
     end = text + len;
+    if (is_ssc_text(text, len)) {
+        return parse_ssc_body(text, len, out, max_charts, out_count);
+    }
+
     p = text;
-    while (p < end) {
-        if (is_space(*p)) {
-            p++;
-            continue;
-        }
-        if (p + 1 < end && p[0] == '/' && p[1] == '/') {
-            p += 2;
-            while (p < end && *p != '\n') {
-                p++;
-            }
-            continue;
-        }
-        if (*p != '#') {
-            p++;
-            continue;
-        }
-        p++;
+    for (;;) {
+        Tag tag;
+        TagResult result = next_tag(&p, end, &tag);
 
-        const char *name_begin = p;
-        while (p < end && *p != ':' && *p != ';' && *p != '\n' && *p != '\r') {
-            p++;
+        if (result == TAG_EOF) {
+            break;
         }
-        if (p >= end || *p != ':') {
+        if (result == TAG_SYNTAX) {
             return SIM_ERR_SYNTAX;
         }
-        const char *name_end = p;
-        p++;
-
-        const char *value_begin = p;
-        Cursor scan = { p, end };
-        const char *semi = NULL;
-        for (;;) {
-            int ch = cursor_next(&scan);
-            if (ch < 0) {
-                break;
-            }
-            if (ch == ';') {
-                semi = scan.p - 1;
-                break;
-            }
-        }
-        if (semi == NULL) {
-            return SIM_ERR_SYNTAX;
-        }
-        const char *value_end = semi;
-        p = semi + 1;
+        const char *name_begin = tag.name_begin;
+        const char *name_end = tag.name_end;
+        const char *value_begin = tag.value_begin;
+        const char *value_end = tag.value_end;
 
         if (span_equals_ci(name_begin, name_end, "title")) {
             copy_value(value_begin, value_end, out[0].title,
@@ -711,73 +1148,27 @@ static SimError parse_song(const char *text, size_t len, Chart *out,
             const char *base = music_basename(value_begin, value_end);
             copy_value(base, value_end, out[0].music, sizeof out[0].music);
         } else if (span_equals_ci(name_begin, name_end, "offset")) {
-            char buf[64];
-            float value = 0.0f;
-            if (copy_value(value_begin, value_end, buf, sizeof buf) ||
-                !parse_float(buf, &value)) {
-                return SIM_ERR_BAD_VALUE;
+            SimError err =
+                parse_offset_tag(value_begin, value_end, &out[0].offset);
+            if (err != SIM_OK) {
+                return err;
             }
-            out[0].offset = value;
         } else if (span_equals_ci(name_begin, name_end, "bpms")) {
-            Cursor seg_cur = { value_begin, value_end };
-            char token[64];
-            bool too_long = false;
-            while (next_segment(&seg_cur, token, sizeof token, &too_long)) {
-                if (too_long) {
-                    return SIM_ERR_BAD_VALUE;
-                }
-                if (token[0] == '\0') {
-                    continue;
-                }
-                float beat = 0.0f;
-                float bpm = 0.0f;
-                if (!parse_pair(token, &beat, &bpm)) {
-                    return SIM_ERR_BAD_VALUE;
-                }
-                SimError err = add_bpm(&out[0], beat, bpm);
-                if (err != SIM_OK) {
-                    return err;
-                }
+            SimError err = parse_bpms_tag(value_begin, value_end, out[0].bpms,
+                                          &out[0].bpm_count);
+            if (err != SIM_OK) {
+                return err;
             }
         } else if (span_equals_ci(name_begin, name_end, "stops")) {
-            Cursor seg_cur = { value_begin, value_end };
-            char token[64];
-            bool too_long = false;
-            while (next_segment(&seg_cur, token, sizeof token, &too_long)) {
-                if (too_long) {
-                    return SIM_ERR_BAD_VALUE;
-                }
-                if (token[0] == '\0') {
-                    continue;
-                }
-                float beat = 0.0f;
-                float seconds = 0.0f;
-                if (!parse_pair(token, &beat, &seconds)) {
-                    return SIM_ERR_BAD_VALUE;
-                }
-                SimError err = add_stop(&out[0], beat, seconds);
-                if (err != SIM_OK) {
-                    return err;
-                }
+            SimError err = parse_stops_tag(value_begin, value_end,
+                                           out[0].stops, &out[0].stop_count);
+            if (err != SIM_OK) {
+                return err;
             }
         } else if (span_equals_ci(name_begin, name_end, "keysounds")) {
-            Cursor ks_cur = { value_begin, value_end };
-            char token[SIM_KEYSOUND_NAME_LEN];
-            bool too_long = false;
-
-            while (next_segment(&ks_cur, token, sizeof token, &too_long)) {
-                size_t length;
-
-                if (token[0] == '\0') {
-                    continue;
-                }
-                if (out[0].keysound_file_count >= SIM_MAX_KEYSOUNDS) {
-                    continue;
-                }
-                int index = out[0].keysound_file_count++;
-                length = strlen(token) + 1;
-                memcpy(out[0].keysound_files[index], token, length);
-            }
+            parse_keysounds_tag(value_begin, value_end,
+                                out[0].keysound_files,
+                                &out[0].keysound_file_count);
         } else if (span_equals_ci(name_begin, name_end, "notes")) {
             SimError err = parse_notes_block(out, max_charts, &count,
                                              value_begin, value_end);
@@ -801,32 +1192,15 @@ static SimError parse_song(const char *text, size_t len, Chart *out,
     for (index = 1; index < count; index++) {
         Chart *chart = &out[index];
 
-        memcpy(chart->title, out[0].title, sizeof chart->title);
-        memcpy(chart->artist, out[0].artist, sizeof chart->artist);
-        memcpy(chart->music, out[0].music, sizeof chart->music);
+        copy_chart_metadata(chart, &out[0]);
         chart->offset = out[0].offset;
         chart->bpm_count = out[0].bpm_count;
         memcpy(chart->bpms, out[0].bpms, sizeof chart->bpms);
         chart->stop_count = out[0].stop_count;
         memcpy(chart->stops, out[0].stops, sizeof chart->stops);
-        memcpy(chart->keysound_files, out[0].keysound_files,
-               sizeof chart->keysound_files);
-        chart->keysound_file_count = out[0].keysound_file_count;
     }
     for (index = 0; index < count; index++) {
-        Chart *chart = &out[index];
-
-        for (int note = 0; note < chart->note_count; note++) {
-            Note *entry = &chart->notes[note];
-
-            entry->time = chart_beat_to_time(chart, entry->time);
-            entry->end_time = chart_beat_to_time(chart, entry->end_time);
-        }
-        for (int event = 0; event < chart->keysound_event_count; event++) {
-            KeySoundEvent *entry = &chart->keysound_events[event];
-
-            entry->time = chart_beat_to_time(chart, entry->time);
-        }
+        map_chart_times(&out[index]);
     }
     sort_charts(out, count);
     *out_count = count;

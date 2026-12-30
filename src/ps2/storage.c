@@ -49,15 +49,28 @@ static char lower_char(char ch)
     return ch;
 }
 
-static int has_sm_extension(const char *name)
+enum {
+    SIMFILE_NONE = 0,
+    SIMFILE_SM,
+    SIMFILE_SSC
+};
+
+static int classify_simfile(const char *name)
 {
     size_t length = strlen(name);
 
-    if (length <= 3 || name[length - 3] != '.') {
-        return 0;
+    if (length > 4 && name[length - 4] == '.' &&
+        lower_char(name[length - 3]) == 's' &&
+        lower_char(name[length - 2]) == 's' &&
+        lower_char(name[length - 1]) == 'c') {
+        return SIMFILE_SSC;
     }
-    return lower_char(name[length - 2]) == 's' &&
-           lower_char(name[length - 1]) == 'm';
+    if (length > 3 && name[length - 3] == '.' &&
+        lower_char(name[length - 2]) == 's' &&
+        lower_char(name[length - 1]) == 'm') {
+        return SIMFILE_SM;
+    }
+    return SIMFILE_NONE;
 }
 
 static int build_song_path(char *out, size_t size, const char *root,
@@ -100,6 +113,16 @@ static int compare_ci(const char *a, const char *b)
         b++;
     }
     return (unsigned char)lower_char(*a) - (unsigned char)lower_char(*b);
+}
+
+static int compare_filename(const char *a, const char *b)
+{
+    int diff = compare_ci(a, b);
+
+    if (diff != 0) {
+        return diff;
+    }
+    return strcmp(a, b);
 }
 
 static int find_pack_ci(const char *name)
@@ -227,12 +250,15 @@ static void add_song(const char *pack, const char *song, const char *sm_name,
 static void scan_song(const char *root, const char *pack, const char *song)
 {
     char song_path[STORAGE_FOLDER_LEN];
-    char sm_path[STORAGE_FOLDER_LEN];
-    char sm_name[STORAGE_SM_NAME_LEN];
+    char selected_path[STORAGE_FOLDER_LEN];
+    char best_ssc[STORAGE_SM_NAME_LEN];
+    char best_sm[STORAGE_SM_NAME_LEN];
+    char selected_name[STORAGE_SM_NAME_LEN];
     DIR *dir;
     struct dirent *entry;
     size_t text_length = 0;
-    int found = 0;
+    int have_ssc = 0;
+    int have_sm = 0;
     int written;
 
     if (!build_song_path(song_path, sizeof(song_path), root, pack, song)) {
@@ -242,32 +268,49 @@ static void scan_song(const char *root, const char *pack, const char *song)
     if (!dir) {
         return;
     }
+    best_ssc[0] = '\0';
+    best_sm[0] = '\0';
     while ((entry = readdir(dir)) != NULL) {
+        int kind;
+
         if (entry->d_name[0] == '.') {
             continue;
         }
-        if (!has_sm_extension(entry->d_name)) {
+        kind = classify_simfile(entry->d_name);
+        if (kind == SIMFILE_NONE) {
             continue;
         }
-        if (strlen(entry->d_name) >= sizeof(sm_name)) {
+        if (strlen(entry->d_name) >= sizeof(selected_name)) {
             continue;
         }
-        written = snprintf(sm_path, sizeof(sm_path), "%s/%s", song_path,
-                           entry->d_name);
-        if (written < 0 || (size_t)written >= sizeof(sm_path)) {
-            continue;
+        if (kind == SIMFILE_SSC) {
+            if (!have_ssc || compare_filename(entry->d_name, best_ssc) < 0) {
+                copy_text(best_ssc, sizeof(best_ssc), entry->d_name);
+                have_ssc = 1;
+            }
+        } else if (!have_sm || compare_filename(entry->d_name, best_sm) < 0) {
+            copy_text(best_sm, sizeof(best_sm), entry->d_name);
+            have_sm = 1;
         }
-        if (!read_file(sm_path, g_text, sizeof(g_text), &text_length)) {
-            continue;
-        }
-        copy_text(sm_name, sizeof(sm_name), entry->d_name);
-        found = 1;
-        break;
     }
     closedir(dir);
-    if (found) {
-        add_song(pack, song, sm_name, song_path, text_length);
+    if (!have_ssc && !have_sm) {
+        return;
     }
+    if (have_ssc) {
+        copy_text(selected_name, sizeof(selected_name), best_ssc);
+    } else {
+        copy_text(selected_name, sizeof(selected_name), best_sm);
+    }
+    written = snprintf(selected_path, sizeof(selected_path), "%s/%s",
+                       song_path, selected_name);
+    if (written < 0 || (size_t)written >= sizeof(selected_path)) {
+        return;
+    }
+    if (!read_file(selected_path, g_text, sizeof(g_text), &text_length)) {
+        return;
+    }
+    add_song(pack, song, selected_name, song_path, text_length);
 }
 
 static void scan_pack(const char *root, const char *pack)

@@ -17,7 +17,8 @@ controller-port dance mats and the DragonRise USB dance mat.
 - A FAT32-formatted USB drive or an MMCE memory card (SD2PSX, MemCard PRO2 and similar
   devices).
 - A PS2 controller, controller-port dance mat, or DragonRise `0079:0011` USB dance mat.
-- StepMania song folders (`.sm` files with MP3, OGG Vorbis or PCM WAV audio).
+- StepMania song folders (`.sm` or `.ssc` files with MP3, OGG Vorbis or PCM WAV
+  audio).
 
 ## Install
 
@@ -58,12 +59,25 @@ files are written next to your songs.
 
 - Put each song in `D2R/SONGS/<pack>/<song>/`. The pack name is simply the folder name
   directly under `D2R/SONGS/`.
-- The song folder must contain a `.sm` file at its top level with at least one
-  `dance-single` chart. `.ssc`-only songs are not supported. Charts may use taps (`1`),
-  holds (`2` head, `3` tail), rolls (`4` head, `3` tail), lifts (`L`), mines (`M`) and
-  decorative fakes (`F`). Keysound metadata is accepted: `K` auto-keysound rows, optional
-  `[n]` suffixes on note symbols and `#KEYSOUNDS:file1,file2,...` lists are parsed and
-  retained, but keysound audio is not played. Other note symbols are skipped.
+- The song folder must contain a `.sm` or `.ssc` file at its top level with at least one
+  `dance-single` chart. When a folder has both, `.ssc` is preferred; if there are several
+  files of the preferred extension, the lexicographically smallest filename is used
+  (case-insensitive, with the original filename breaking ties). An invalid `.ssc` is not
+  replaced by a sibling `.sm`.
+  - `.sm` files use the standard `#NOTES` block syntax.
+  - `.ssc` files use `#NOTEDATA:;` chart blocks with `#STEPSTYPE` (`dance-single` charts
+    are loaded, other step types are skipped), `#DIFFICULTY`, `#METER` and raw `#NOTES` rows.
+    Supported global tags are `#VERSION`, `#TITLE`, `#ARTIST`, `#MUSIC`, `#OFFSET`, `#BPMS`,
+    `#STOPS` and `#KEYSOUNDS`. With `#VERSION` 0.70 or newer, per-chart `#OFFSET`, `#BPMS`
+    and `#STOPS` override the matching global values, while absent fields inherit the global
+    timing. Unsupported `.ssc` timing and visual tags (such as `#DELAYS`, `#WARPS`,
+    `#TIMESIGNATURES`, `#TICKCOUNTS`, `#COMBOS`, `#SPEEDS`, `#SCROLLS`, `#FAKES`, `#LABELS`,
+    `#ATTACKS`, `#BGCHANGES` and per-chart `#MUSIC`) are ignored.
+- Charts may use taps (`1`), holds (`2` head, `3` tail), rolls (`4` head, `3` tail), lifts
+  (`L`), mines (`M`) and decorative fakes (`F`). Keysound metadata is accepted: `K`
+  auto-keysound rows, optional `[n]` suffixes on note symbols and
+  `#KEYSOUNDS:file1,file2,...` lists are parsed and retained, but keysound audio is not
+  played. Other note symbols are skipped.
 - The audio file named by the `#MUSIC` tag must be in the same folder (subdirectories are
   not supported). Supported formats are MP3, OGG Vorbis, and PCM WAV (16-bit stereo,
   44.1 kHz or 48 kHz). Audio is decoded and resampled on the PS2 during play, so MP3 and
@@ -115,9 +129,9 @@ Current settings:
 ## Gameplay
 
 Choose a pack, choose a song, then choose a difficulty. Every `dance-single` chart in the
-`.sm` file is listed with its difficulty name and level meter, sorted as Beginner, Easy,
-Medium, Hard, Challenge and Edit (unknown or missing names appear afterwards, with
-missing names shown as "Normal").
+`.sm` or `.ssc` file is listed with its difficulty name and level meter, sorted as
+Beginner, Easy, Medium, Hard, Challenge and Edit (unknown or missing names appear
+afterwards, with missing names shown as "Normal").
 
 Starting a chart shows a **GET READY** countdown (3 seconds by default; configurable in
 Settings) counting down 3, 2, 1. The music stays paused while the arrows scroll in, and
@@ -217,14 +231,16 @@ stop the song and return to the song list; Select opens Settings instead.
 - **"No storage found"** — connect a FAT32 USB drive or an MMCE card and restart the
   game. Make sure the drive is recognized by uLaunchELF.
 - **"No songs found"** — check that songs are in `D2R/SONGS/<pack>/<song>/` and that each
-  song folder has a top-level `.sm` file. Remember that `.ssc`-only songs are not listed.
-- **"Song error — Cannot load song chart"** — the `.sm` file could not be parsed or has no
-  `dance-single` chart. Try opening the file in StepMania or re-exporting the chart.
+  song folder has a top-level `.sm` or `.ssc` file.
+- **"Song error — Cannot load song chart"** — the `.sm` or `.ssc` file could not be parsed
+  or has no `dance-single` chart. Try opening the file in StepMania or re-exporting the
+  chart. When a folder contains both formats, `.ssc` is selected and a broken `.ssc` is not
+  replaced by the sibling `.sm`.
 - **"Audio error"** — the file named by `#MUSIC` is missing, is in a subdirectory, is not
   a supported format, or failed to decode. Use MP3, OGG Vorbis, or PCM WAV (16-bit
-  stereo, 44.1 kHz or 48 kHz), in the same folder as the `.sm`.
+  stereo, 44.1 kHz or 48 kHz), in the same folder as the `.sm` or `.ssc` file.
 - **A song is missing from the list** — check the `D2R/SONGS/` folder layout, the `.sm`
-  extension, and the 1024-song limit. Files outside `D2R/SONGS/` are ignored.
+  or `.ssc` extension, and the 1024-song limit. Files outside `D2R/SONGS/` are ignored.
 
 ## Development
 

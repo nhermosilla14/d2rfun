@@ -135,7 +135,13 @@ then runs the Python unittest suite.
   auto-keysound events with BPM/stop time mapping and event limit, `#KEYSOUNDS`
   trimming/empty/excess/absent/copying across charts, comments and CRLF, difficulty/meter
   headers, multi-chart parsing with copied metadata and difficulty ordering, chart limits,
-  error codes and fixed limits.
+  error codes and fixed limits. It also covers `.ssc` detection and parsing: global
+  metadata/timing/keysounds, `#NOTEDATA:;` blocks with `dance-single` filtering, skipped
+  incomplete/non-dance blocks, difficulty ordering, per-chart `#OFFSET`/`#BPMS`/`#STOPS`
+  override and fallback with the `#VERSION` 0.70 split-timing threshold, chart-only BPMs and
+  explicit empty overrides, unsupported tags ignored, all note symbols/keysound suffixes,
+  metadata/keysound copying, chart limits, `sim_parse` first-chart selection and error
+  mapping.
 - `tests/host/test_gameplay.c` covers gameplay rules: judgement windows, names,
   StepMania point weights and gauge deltas, row grouping and chord resolution (largest
   signed offset, Miss overrides), press handling (earliest-note priority, lane isolation,
@@ -169,7 +175,11 @@ then runs the Python unittest suite.
 - `tests/host/test_storage.c` covers the storage roots and combined scanning: default
   device root order (`mass:`, `mmce0:`, `mmce1:`), scanning temporary USB and MMCE song
   trees into one title-sorted list, device-prefixed folder paths, pack grouping/filtering,
-  invalid-chart fallback and empty/rootless scans.
+  invalid-chart fallback and empty/rootless scans. It also covers case-insensitive `.ssc`
+  discovery, `.ssc` preference over `.sm`, deterministic lexicographic selection among
+  multiple `.ssc`/`.sm` files, metadata/selected filename from `.ssc`, and keeping the
+  folder fallback when the selected `.ssc` fails to parse instead of using a sibling
+  `.sm`.
 - `tests/host/test_settings.c` covers the settings model: default countdown value and
   labels/range/unit, Left/Right adjustment and clamping, invalid indexes, and reset.
 - `tests/host/test_resample.c` covers the streaming PCM resampler: 48 kHz passthrough,
@@ -219,7 +229,7 @@ separate from the desktop. It needs `xvfb-run`/`Xvfb` and Mesa software GL. The 
 `D2R_E2E_RENDERER` environment variable appends a `[EmuCore/GS] Renderer` override to the
 per-scenario PCSX2 config.
 
-`make test-e2e` uses `.venv/bin/python` when it exists. By default it runs fifteen scenarios
+`make test-e2e` uses `.venv/bin/python` when it exists. By default it runs sixteen scenarios
 in order, each with its own FAT32 USB image and `D2R/TEST.TXT` pointing at a scenario in
 the game:
 
@@ -293,6 +303,15 @@ the game:
   `All songs`, `PackA`, `PackB` with counts, opens All songs (`A1|A2|B1`), returns to packs
   with Back, opens PackA (`A1|A2`), returns and opens PackB (`B1`). Existing scenarios
   automatically confirm All songs when the input script expects the song list.
+- `ssc`: stages an unconverted `SscSong.ssc` and 5 s WAV under `Test/Ssc Song/` with
+  `#VERSION:0.83`, global metadata/timing/`#KEYSOUNDS`, ignored unsupported timing/visual
+  tags, a skipped `pump-single` block, a `Hard` dance-single block with its own BPMs, and an
+  `Easy` dance-single block with own timing and the specials-style tap/lift/mine/fake/
+  keysound rows; autoplay reaches results and the test asserts `songs=1 titles=Ssc Song`,
+  difficulty `Easy:2|Hard:8 selected=0`, gameplay `Ssc Song`/`Easy`/meter 2, the exact
+  results (`score=100000000`, `max_combo=6`, `marvelous=6`, `holds=0`, `held=0`,
+  `letgo=0`, `missed=0`, `full_combo=1`, `mines=1`, `mine_hits=0`, `mines_avoided=1`,
+  `lifts=1`, `lift_hits=1`, `fakes=1`) and return to the song list.
 
 Two optional scenarios, `direct_mp3` and `direct_ogg`, stage the same folder with
 `audio.mp3` or `audio.ogg` encoded with `ffmpeg` and run the same assertions. They need
@@ -361,7 +380,7 @@ tools/build_assets.py      converts source artwork/font into embedded assets
 src/ps2/testmode.c/.h      TEST.TXT scenario runner, input injection and RESULT.TXT writer
 src/core/input.h           Semantic input bits shared by app and test mode
 src/core/hidpad.c/.h       DragonRise 0079:0011 HID report decoder and panel mapping
-src/core/simfile.c/.h      StepMania .sm parser, multi-chart model and beat-to-time mapping
+src/core/simfile.c/.h      StepMania .sm/.ssc parser, multi-chart model and timing mapping
 src/core/gameplay.c/.h     Judgement windows, scoring, combo, gauge, session end and autoplay rules
 src/core/wav.c/.h          Portable WAV header validator
 src/core/resample.c/.h     Streaming stereo PCM cubic-Hermite resampler

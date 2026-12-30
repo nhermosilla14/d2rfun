@@ -104,25 +104,37 @@ typedef enum {
     SIM_ERR_BAD_VALUE
 } SimError;
 
-/* Parses the supported StepMania .sm subset from text[0..len).
+/* Parses the supported StepMania .sm or .ssc subset from text[0..len).
  *
- * The input buffer does not need to be NUL terminated; the parser never reads
- * past text + len. On entry *out is cleared. On SIM_OK *out holds the metadata,
- * sorted timing events, keysound metadata/events and tap/hold/roll/fake notes
- * of the first dance-single chart, with each note's time and end_time and each
+ * .ssc content is detected by a comment-aware scan for a top-level #NOTEDATA
+ * tag; otherwise the .sm parser runs unchanged. The input buffer does not need
+ * to be NUL terminated; the parser never reads past text + len. On entry *out
+ * is cleared. On SIM_OK *out holds the metadata, sorted timing events,
+ * keysound metadata/events and tap/hold/roll/mine/lift/fake notes of the first
+ * parsed dance-single chart, with each note's time and end_time and each
  * keysound event's time already mapped from its beat. Notes are in ascending
  * beat order. The chart's difficulty label and integer meter are copied to
- * difficulty and meter when present in the #NOTES header.
+ * difficulty and meter when present in the #NOTES header (.sm) or the
+ * #DIFFICULTY/#METER tags (.ssc).
+ *
+ * .ssc files use #NOTEDATA:; chart blocks with #STEPSTYPE, #DIFFICULTY,
+ * #METER, optional per-chart #OFFSET/#BPMS/#STOPS and raw #NOTES rows.
+ * Non-dance-single, incomplete and over-limit blocks are skipped, as are
+ * unsupported tags such as #DELAYS or #WARPS. When #VERSION >= 0.70, supplied
+ * chart timing fields override the matching global fields and absent fields
+ * inherit globals; otherwise all charts use global timing. Global .ssc BPMs
+ * may be empty when every parsed chart supplies its own BPMs.
  *
  * On error *out may be partially filled and must not be used.
  *
  * Error mapping:
  * - SIM_ERR_TOO_LARGE: len > SIM_MAX_TEXT_SIZE.
  * - SIM_ERR_SYNTAX: NULL argument, malformed tag (missing ':' or ';'),
- *   malformed #NOTES block (fewer than six fields) or a note row with more
- *   than 4 symbol columns (bracket suffixes are not columns).
+ *   malformed #NOTES block (fewer than six fields in .sm) or a note row with
+ *   more than 4 symbol columns (bracket suffixes are not columns).
  * - SIM_ERR_BAD_VALUE: invalid or non-finite number in #OFFSET, #BPMS or
- *   #STOPS, a timing entry without '=', or a BPM <= 0.
+ *   #STOPS, a timing entry without '=', or a BPM <= 0. An invalid #VERSION is
+ *   treated as 0.0 instead.
  * - SIM_ERR_TOO_MANY_EVENTS: more than SIM_MAX_BPM_SEGMENTS distinct BPM
  *   entries, SIM_MAX_STOPS distinct stops, or SIM_MAX_KEYSOUND_EVENTS
  *   auto-keysound events.
@@ -130,7 +142,8 @@ typedef enum {
  *   unresolved hold/roll placeholders while parsing.
  * - SIM_ERR_NO_MUSIC, SIM_ERR_NO_CHART, SIM_ERR_NO_BPM: checked after tag
  *   parsing, in that order; music must be non-empty, a dance-single block
- *   must exist and at least one BPM is required.
+ *   must exist and at least one BPM is required. In .ssc every parsed chart
+ *   must have at least one effective BPM.
  *
  * Tag names are matched case-insensitively and values are trimmed. '//' line
  * comments are skipped between tags, inside tag values and in note rows.
@@ -157,11 +170,13 @@ SimError sim_parse(const char *text, size_t len, Chart *out);
 /* Parses every dance-single chart in text[0..len) into out[0..max_charts-1].
  * out[0..max_charts-1] is cleared on entry and *out_count is set to 0; on
  * SIM_OK *out_count holds the number of charts written (1..max_charts) and
- * each chart has the shared metadata/timing copied, its own difficulty,
- * meter, notes and converted note times. Charts are ordered by standard
- * difficulty rank (Beginner, Easy, Medium, Hard, Challenge, Edit; unknown
- * labels keep file order after known ones); charts beyond max_charts or after
- * SIM_MAX_CHARTS are ignored. Errors and limits are the same as sim_parse. */
+ * each chart has the shared metadata/keysound files copied, its own
+ * difficulty, meter, effective timing, notes and converted note times. In
+ * .ssc each chart maps its notes/events with its own effective timing. Charts
+ * are ordered by standard difficulty rank (Beginner, Easy, Medium, Hard,
+ * Challenge, Edit; unknown labels keep file order after known ones); charts
+ * beyond max_charts or after SIM_MAX_CHARTS are ignored. Errors and limits are
+ * the same as sim_parse. */
 SimError sim_parse_charts(const char *text, size_t len, Chart *out,
                           int max_charts, int *out_count);
 
