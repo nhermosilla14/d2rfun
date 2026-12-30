@@ -29,6 +29,7 @@ static Gameplay g_gameplay;
 static float g_lane_flash[SIM_LANES];
 static uint8_t g_hold_outcome[SIM_LANES];
 static float g_hold_flash[SIM_LANES];
+static float g_mine_flash[SIM_LANES];
 static uint32_t g_autoplay_held_input;
 static uint32_t g_prev_held_input;
 static int g_playing_song = -1;
@@ -125,6 +126,7 @@ static void reset_hold_feedback(void)
     for (int lane = 0; lane < SIM_LANES; lane++) {
         g_hold_outcome[lane] = HOLD_OUTCOME_NONE;
         g_hold_flash[lane] = -1000.0f;
+        g_mine_flash[lane] = -1000.0f;
     }
     g_autoplay_held_input = 0;
     g_prev_held_input = 0;
@@ -392,6 +394,7 @@ static void update_gameplay(uint32_t pressed, uint32_t held, uint32_t released)
     };
     JudgementEvent events[8];
     HoldEvent hold_events[8];
+    MineEvent mine_events[8];
     Chart *chart = app_chart();
     uint8_t lane_mask = 0;
     float now;
@@ -447,7 +450,10 @@ static void update_gameplay(uint32_t pressed, uint32_t held, uint32_t released)
     for (lane = 0; lane < SIM_LANES; lane++) {
         if (pressed & lane_bits[lane]) {
             int judgement = gameplay_press(&g_gameplay, chart, lane, now);
-            if (judgement >= 0) {
+
+            if (judgement == GAMEPLAY_MINE_HIT_RESULT) {
+                g_mine_flash[lane] = now;
+            } else if (judgement >= 0) {
                 g_lane_flash[lane] = now;
             }
         }
@@ -479,6 +485,19 @@ static void update_gameplay(uint32_t pressed, uint32_t held, uint32_t released)
             if (lane_index < SIM_LANES) {
                 g_hold_outcome[lane_index] = hold_events[i].outcome;
                 g_hold_flash[lane_index] = hold_events[i].time;
+            }
+        }
+    }
+    {
+        int mine_count = gameplay_update_mines(&g_gameplay, chart, now,
+                                               lane_mask, mine_events, 8);
+
+        for (int i = 0; i < mine_count; i++) {
+            uint8_t lane_index = mine_events[i].lane;
+
+            if (lane_index < SIM_LANES &&
+                mine_events[i].outcome == MINE_OUTCOME_HIT) {
+                g_mine_flash[lane_index] = mine_events[i].time;
             }
         }
     }
@@ -684,6 +703,11 @@ const uint8_t *app_hold_outcome(void)
 const float *app_hold_flash(void)
 {
     return g_hold_flash;
+}
+
+const float *app_mine_flash(void)
+{
+    return g_mine_flash;
 }
 
 uint32_t app_autoplay_held(void)

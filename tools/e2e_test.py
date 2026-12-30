@@ -41,7 +41,7 @@ SUSTAIN_ROWS = (
     "0400\n0000\n0000\n0300"
 )
 SPECIALS_ROWS = (
-    "1000\n0L00\n0000\n000F\n,\n"
+    "1000\n0L00\n00M0\n000F\n,\n"
     "1[0]K00\n0100\n0010\n0001"
 )
 ALPHA_CHARTS = (
@@ -1102,9 +1102,9 @@ def check_specials(events, _lines):
         "letgo": "0",
         "missed": "0",
         "full_combo": "1",
-        "mines": "0",
+        "mines": "1",
         "mine_hits": "0",
-        "mines_avoided": "0",
+        "mines_avoided": "1",
         "lifts": "1",
         "lift_hits": "1",
         "fakes": "1",

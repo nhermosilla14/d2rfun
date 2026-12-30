@@ -25,6 +25,11 @@
 #define HOLD_LIFE_MAX 1.0f
 #define GAMEPLAY_AUTOPLAY_LIFT_HOLD_SEC 0.20f
 
+/* Mine press/hold-crossing window, gauge cost and press result code. */
+#define GAMEPLAY_MINE_WINDOW_SEC 0.090f
+#define GAMEPLAY_MINE_GAUGE_DELTA -160
+#define GAMEPLAY_MINE_HIT_RESULT 100
+
 typedef enum {
     JUDGE_MARVELOUS = 0,
     JUDGE_PERFECT,
@@ -59,6 +64,17 @@ typedef struct {
     uint8_t outcome;
     float time;
 } HoldEvent;
+
+typedef enum {
+    MINE_OUTCOME_HIT = 1,
+    MINE_OUTCOME_AVOIDED = 2
+} MineOutcome;
+
+typedef struct {
+    uint8_t lane;
+    uint8_t outcome;
+    float time;
+} MineEvent;
 
 typedef struct {
     int score;
@@ -115,12 +131,11 @@ const char *judgement_name(int judgement);
 
 /* Resets the gameplay counters, sets the dance gauge to
  * GAMEPLAY_GAUGE_START, full_combo to 1, point_bonus_remaining to
- * GAMEPLAY_SCORE_MAX, clears sustained counters/clock, counts fakes_total and
- * lifts_total, leaves the reserved mine counters at 0, and sets
- * notes_total/scoring_units using playable tap/hold/roll/lift notes only
- * (fakes, mines and keysound events are ignored). Every note of chart is marked
- * unjudged with offset 0, life 0 and hold_state HOLD_IDLE. chart may be NULL
- * (empty session). */
+ * GAMEPLAY_SCORE_MAX, clears sustained/mine counters and clock, counts
+ * fakes_total, lifts_total and mines_total, and sets notes_total/scoring_units
+ * using playable tap/hold/roll/lift notes only (fakes, mines and keysound
+ * events are ignored). Every note of chart is marked unjudged with offset 0,
+ * life 0 and hold_state HOLD_IDLE. chart may be NULL (empty session). */
 void gameplay_init(Gameplay *g, Chart *chart);
 
 /* Applies the next StepMania ScoreKeeperNormal scoring event for the current
@@ -133,14 +148,20 @@ int gameplay_score_event(Gameplay *g, int weight, int eligible);
 /* Judges a press in lane at song time now.
  *
  * Any active roll in that lane first gets life reset to HOLD_LIFE_MAX, even if
- * the press judges no note. Then picks the earliest unjudged tap, hold or roll
- * note of lane whose time is >= now - 0.180f (lifts, fakes and mines are not
- * press-judged). If there is none, or that note's time is > now + 0.180f, the
- * press is ignored: -1 is returned and no note state changes. Otherwise the
- * note gets the judgement for |now - note.time|, stores its signed offset
- * (now - note.time), advances the per-note counts and notes_judged, and the
- * per-note judgement index is returned. A non-Miss press on a sustained head
- * sets it HOLD_ACTIVE with life HOLD_LIFE_MAX. Other lanes are untouched.
+ * the press judges no note. Then finds the nearest unjudged mine in that lane
+ * within GAMEPLAY_MINE_WINDOW_SEC of now (earlier note wins ties). A mine hit
+ * consumes the press: it sets NOTE_MINE_HIT, increments mines_hit, applies
+ * GAMEPLAY_MINE_GAUGE_DELTA to the gauge (clamped at 0 and failing on 0), and
+ * returns GAMEPLAY_MINE_HIT_RESULT without touching score, counts,
+ * notes_judged, combo or full combo. Otherwise picks the earliest unjudged tap,
+ * hold or roll note of lane whose time is >= now - 0.180f (lifts, fakes and
+ * mines are not press-judged). If there is none, or that note's time is
+ * > now + 0.180f, the press is ignored: -1 is returned and no note state
+ * changes. Otherwise the note gets the judgement for |now - note.time|,
+ * stores its signed offset (now - note.time), advances the per-note counts and
+ * notes_judged, and the per-note judgement index is returned. A non-Miss press
+ * on a sustained head sets it HOLD_ACTIVE with life HOLD_LIFE_MAX. Other lanes
+ * are untouched.
  *
  * Notes with exactly equal time form a row. When the last unresolved note on
  * that row is judged, the row is scored once with StepMania's
@@ -191,9 +212,26 @@ int gameplay_advance(Gameplay *g, Chart *chart, float now, JudgementEvent *out,
 int gameplay_update_holds(Gameplay *g, Chart *chart, float now,
                           uint8_t held_lanes, HoldEvent *out, int max_out);
 
+/* Updates mine outcomes at song time now. held_lanes has bit l set when lane
+ * l is held. An unjudged mine whose lane is held and whose time is reached
+ * within GAMEPLAY_MINE_WINDOW_SEC is hit: state NOTE_MINE_HIT, mines_hit++,
+ * gauge += GAMEPLAY_MINE_GAUGE_DELTA clamped/failing on 0, and a HIT event is
+ * emitted. A mine past the window is marked NOTE_MINE_AVOIDED, mines_avoided++
+ * and emits an AVOIDED event with no gauge/score/combo/full-combo change.
+ * Outcomes still resolve when out is NULL or max_out <= 0, writing up to
+ * max_out events; a gauge failure stops further updates. Terminal mines never
+ * resolve twice. Returns the number of events written, or 0 on invalid/failed
+ * input. */
+int gameplay_update_mines(Gameplay *g, Chart *chart, float now,
+                          uint8_t held_lanes, MineEvent *out, int max_out);
+
 /* Whether every sustained note in chart reached a terminal outcome (Held,
  * Let Go or Missed), true when there are none or chart is NULL. */
 int gameplay_holds_resolved(const Gameplay *g, const Chart *chart);
+
+/* Whether every mine in chart reached a terminal outcome (Hit or Avoided),
+ * true when there are none or chart is NULL. */
+int gameplay_mines_resolved(const Gameplay *g, const Chart *chart);
 
 /* Whether the dance gauge reached zero, ending the session early. */
 int gameplay_failed(const Gameplay *g);
@@ -203,10 +241,10 @@ int gameplay_failed(const Gameplay *g);
 int gameplay_all_judged(const Gameplay *g);
 
 /* Updates and returns g->finished. It becomes 1 once all playable notes are
- * judged, every sustained note is resolved, and either audio_finished is
- * non-zero or now >= the latest playable note head/tail time +
- * GAMEPLAY_END_GRACE_SEC (0.0f for a chart with no playable notes), and stays
- * 1 until gameplay_init. */
+ * judged, every sustained note and mine is resolved, and either audio_finished
+ * is non-zero or now >= the latest playable note head/tail or mine time +
+ * GAMEPLAY_END_GRACE_SEC (0.0f for a chart with no playable notes or mines),
+ * and stays 1 until gameplay_init. */
 int gameplay_check_finished(Gameplay *g, const Chart *chart, float now,
                             int audio_finished);
 
@@ -215,8 +253,10 @@ int gameplay_check_finished(Gameplay *g, const Chart *chart, float now,
  * whose time is <= now at their ideal note.time, re-presses active rolls below
  * 0.5 life directly, and keeps active hold lanes held. When held_lanes_out is
  * non-NULL it is initialised to 0, gets active hold lanes (plus roll re-press
- * frames), and pre-holds upcoming lift lanes within GAMEPLAY_AUTOPLAY_LIFT_HOLD_SEC
- * unless an unjudged mine in that lane is nearby. Returns the number of presses,
+ * frames), and pre-holds upcoming lift lanes within
+ * GAMEPLAY_AUTOPLAY_LIFT_HOLD_SEC unless an unjudged mine in that lane is
+ * within GAMEPLAY_MINE_WINDOW_SEC around now or the lift time. Autoplay never
+ * presses or holds lanes solely for mines. Returns the number of presses,
  * re-presses and lift releases performed. */
 int gameplay_autoplay(Gameplay *g, Chart *chart, float now,
                       uint8_t *held_lanes_out);

@@ -41,6 +41,9 @@
 #define ROLL_BODY_BAND RENDER_RGB(126, 70, 14)
 #define LIFT_MARKER_LIGHT RENDER_RGB(80, 255, 190)
 #define LIFT_MARKER_DARK RENDER_RGB(30, 190, 140)
+#define MINE_MARKER_FILL RENDER_RGB(112, 20, 34)
+#define MINE_MARKER_EDGE RENDER_RGB(255, 72, 72)
+#define MINE_MARKER_HIGHLIGHT RENDER_RGB(255, 150, 120)
 
 #define JUDGE_MARVELOUS_COLOR RENDER_RGB(255, 214, 40)
 #define JUDGE_PERFECT_COLOR RENDER_RGB(120, 242, 255)
@@ -842,6 +845,65 @@ static void draw_sustain_body(float center_x, float top, float bottom,
     }
 }
 
+static void draw_mine_marker(float center_x, float center_y)
+{
+    float clip_top = (float)PLAYFIELD_TOP;
+    float clip_bottom = (float)PLAYFIELD_BOTTOM;
+
+    /* Four spikes plus a stepped diamond core. */
+    draw_solid_clipped(center_x - 3.0f, center_y - 18.0f, center_x + 3.0f,
+                       center_y - 9.0f, clip_top, clip_bottom,
+                       MINE_MARKER_EDGE);
+    draw_solid_clipped(center_x - 3.0f, center_y + 9.0f, center_x + 3.0f,
+                       center_y + 18.0f, clip_top, clip_bottom,
+                       MINE_MARKER_EDGE);
+    draw_solid_clipped(center_x - 18.0f, center_y - 3.0f, center_x - 9.0f,
+                       center_y + 3.0f, clip_top, clip_bottom,
+                       MINE_MARKER_EDGE);
+    draw_solid_clipped(center_x + 9.0f, center_y - 3.0f, center_x + 18.0f,
+                       center_y + 3.0f, clip_top, clip_bottom,
+                       MINE_MARKER_EDGE);
+
+    draw_solid_clipped(center_x - 6.0f, center_y - 16.0f, center_x + 6.0f,
+                       center_y - 10.0f, clip_top, clip_bottom,
+                       MINE_MARKER_EDGE);
+    draw_solid_clipped(center_x - 12.0f, center_y - 10.0f, center_x + 12.0f,
+                       center_y - 5.0f, clip_top, clip_bottom,
+                       MINE_MARKER_EDGE);
+    draw_solid_clipped(center_x - 16.0f, center_y - 5.0f, center_x + 16.0f,
+                       center_y + 5.0f, clip_top, clip_bottom,
+                       MINE_MARKER_EDGE);
+    draw_solid_clipped(center_x - 12.0f, center_y + 5.0f, center_x + 12.0f,
+                       center_y + 10.0f, clip_top, clip_bottom,
+                       MINE_MARKER_EDGE);
+    draw_solid_clipped(center_x - 6.0f, center_y + 10.0f, center_x + 6.0f,
+                       center_y + 16.0f, clip_top, clip_bottom,
+                       MINE_MARKER_EDGE);
+
+    draw_solid_clipped(center_x - 5.0f, center_y - 13.0f, center_x + 5.0f,
+                       center_y - 8.0f, clip_top, clip_bottom,
+                       MINE_MARKER_FILL);
+    draw_solid_clipped(center_x - 10.0f, center_y - 8.0f, center_x + 10.0f,
+                       center_y - 4.0f, clip_top, clip_bottom,
+                       MINE_MARKER_FILL);
+    draw_solid_clipped(center_x - 13.0f, center_y - 4.0f, center_x + 13.0f,
+                       center_y + 4.0f, clip_top, clip_bottom,
+                       MINE_MARKER_FILL);
+    draw_solid_clipped(center_x - 9.0f, center_y + 4.0f, center_x + 9.0f,
+                       center_y + 9.0f, clip_top, clip_bottom,
+                       MINE_MARKER_FILL);
+    draw_solid_clipped(center_x - 4.0f, center_y + 9.0f, center_x + 4.0f,
+                       center_y + 13.0f, clip_top, clip_bottom,
+                       MINE_MARKER_FILL);
+
+    draw_solid_clipped(center_x - 6.0f, center_y - 5.0f, center_x + 1.0f,
+                       center_y - 2.0f, clip_top, clip_bottom,
+                       MINE_MARKER_HIGHLIGHT);
+    draw_solid_clipped(center_x - 9.0f, center_y - 2.0f, center_x - 2.0f,
+                       center_y + 1.0f, clip_top, clip_bottom,
+                       MINE_MARKER_HIGHLIGHT);
+}
+
 static void draw_lift_marker(float arrow_x, float arrow_y)
 {
     float center_x = arrow_x + (float)ARROW_SIZE * 0.5f;
@@ -858,6 +920,23 @@ static void draw_lift_marker(float arrow_x, float arrow_y)
         draw_solid_clipped(center_x - 6.0f, base_y - 3.0f, center_x + 6.0f,
                            base_y, (float)PLAYFIELD_TOP,
                            (float)PLAYFIELD_BOTTOM, LIFT_MARKER_LIGHT);
+    }
+}
+
+static void draw_mine_labels(const float *mine_flash, float now)
+{
+    if (!mine_flash) {
+        return;
+    }
+    for (int lane = 0; lane < SIM_LANES; lane++) {
+        int x;
+
+        if (!(now - mine_flash[lane] <= HOLD_JUDGEMENT_FLASH_SEC)) {
+            continue;
+        }
+        x = LANE_FIRST_X + ARROW_INSET + lane * LANE_WIDTH + ARROW_SIZE / 2;
+        draw_text_outline(x, RECEPTOR_Y + ARROW_SIZE + 8, 15, JUDGE_MISS_COLOR,
+                          FONT_ALIGN_CENTER, "MINE");
     }
 }
 
@@ -948,7 +1027,7 @@ static void draw_gauge(float gauge)
 void render_gameplay(const char *title, const Chart *chart, const Gameplay *play,
                      float now, float countdown, uint32_t held,
                      const float *lane_flash, const uint8_t *hold_outcome,
-                     const float *hold_flash)
+                     const float *hold_flash, const float *mine_flash)
 {
     char title_buf[64];
     char score_buf[24];
@@ -1049,6 +1128,13 @@ void render_gameplay(const char *title, const Chart *chart, const Gameplay *play
             if (note->state != NOTE_UNJUDGED || note->lane >= SIM_LANES) {
                 continue;
             }
+            y = (float)RECEPTOR_Y + (note->time - timeline) * SCROLL_SPEED;
+            x = LANE_FIRST_X + ARROW_INSET + (int)note->lane * LANE_WIDTH;
+            if (note->kind == NOTE_KIND_MINE) {
+                draw_mine_marker((float)x + (float)ARROW_SIZE * 0.5f,
+                                 y + (float)ARROW_SIZE * 0.5f);
+                continue;
+            }
             if (note->kind != NOTE_KIND_TAP &&
                 note->kind != NOTE_KIND_HOLD &&
                 note->kind != NOTE_KIND_ROLL &&
@@ -1056,8 +1142,6 @@ void render_gameplay(const char *title, const Chart *chart, const Gameplay *play
                 note->kind != NOTE_KIND_FAKE) {
                 continue;
             }
-            y = (float)RECEPTOR_Y + (note->time - timeline) * SCROLL_SPEED;
-            x = LANE_FIRST_X + ARROW_INSET + (int)note->lane * LANE_WIDTH;
             if (note->kind == NOTE_KIND_FAKE) {
                 if (note->time < timeline) {
                     continue;
@@ -1080,6 +1164,7 @@ void render_gameplay(const char *title, const Chart *chart, const Gameplay *play
     }
 
     draw_hold_labels(hold_outcome, hold_flash, now);
+    draw_mine_labels(mine_flash, now);
 
     if (play && play->combo > 0) {
         snprintf(combo_buf, sizeof(combo_buf), "%d COMBO", play->combo);

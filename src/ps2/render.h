@@ -42,14 +42,15 @@ void render_difficulty(const char *title, const Chart *charts, int count,
 
 /* Gameplay: HUD background, title/score/dance gauge, silver hold and amber
  * chevroned roll bodies, receptors, scrolling notes (lifts with cyan/green
- * markers, fakes ghosted and hidden once passed), held/let-go/missed sustained
- * feedback, combo, judgement flash, footer hints and an optional pre-song
- * countdown (countdown > 0 shows 3/2/1 and scrolls notes at -countdown).
- * hold_outcome/hold_flash may be NULL. */
+ * markers, mines as red spiky markers, fakes ghosted and hidden once passed),
+ * held/let-go/missed and mine-hit feedback, combo, judgement flash, footer
+ * hints and an optional pre-song countdown (countdown > 0 shows 3/2/1 and
+ * scrolls notes at -countdown). hold_outcome/hold_flash/mine_flash may be
+ * NULL. */
 void render_gameplay(const char *title, const Chart *chart, const Gameplay *play,
                      float now, float countdown, uint32_t held,
                      const float *lane_flash, const uint8_t *hold_outcome,
-                     const float *hold_flash);
+                     const float *hold_flash, const float *mine_flash);
 
 /* Translucent pause overlay with RESUME / RESTART / EXIT options. */
 void render_pause_menu(int selected);
@@ -60,7 +61,7 @@ void render_settings_menu(int selected);
 
 /* Results: plaque, song info, 9-digit score, max combo, judgement counts,
  * Held/Lifts/Fakes and Mines stats lines, and FULL COMBO when the chart was
- * played without a Good/Boo/Miss or Let Go. */
+ * played without a Good/Boo/Miss or Let Go. Mine counters show hit/avoided. */
 void render_results(const char *title, const Chart *chart, const Gameplay *play);
 
 /* Failure screen shown when the dance gauge reaches zero: red plaque, song

@@ -129,8 +129,8 @@ then runs the Python unittest suite.
   `#MUSIC` basename, offset sign, BPM segments, stops, row counts, chords, sustained-note
   parsing (`2`/`4` heads and `3` tails across rows/measures/BPM/stops, shared hold/roll
   tails, lane open-head replacement, unmatched `3` and dropped unclosed heads, in-place
-  compaction order, `skipped_symbols`), fake and lift note parsing/order/limits (mines
-  still skipped), bracket-aware row tokenizer and `[n]` keysound suffixes (valid,
+  compaction order, `skipped_symbols`), fake, lift and mine note parsing/order/limits,
+  bracket-aware row tokenizer and `[n]` keysound suffixes on all note symbols (valid,
   malformed, overflow, unterminated, suffix-on-`0`/`3`, 4-column limit with suffixes), `K`
   auto-keysound events with BPM/stop time mapping and event limit, `#KEYSOUNDS`
   trimming/empty/excess/absent/copying across charts, comments and CRLF, difficulty/meter
@@ -153,9 +153,12 @@ then runs the Python unittest suite.
   keysound-only chart metadata ignored by gameplay, lift release-only judgement across all
   timing windows, press-ignored lifts, release outside-window/Miss behavior, lift
   row/chord/scoring-unit/combo/gauge/full-combo contributions, `lifts_total`/`lifts_hit`,
-  autoplay lift pre-hold mask and ideal-time releases, lift finish/tail grace, and
-  mine/fake/lift counter resets on `gameplay_init`; plus the finish predicate, autoplay
-  over parsed and constructed tap charts, and reset behavior.
+  autoplay lift pre-hold mask and ideal-time releases, lift finish/tail grace, mine press
+  hit windows/nearest/tie selection, press consumption, -160 gauge hit/failure stopping
+  updates, held-crossing and avoidance windows, chord/lane independence, update capacity
+  and NULL output, mine finish/tail grace, autoplay mine avoidance, synthetic autoplay
+  press conflicts, and mine/fake/lift counter resets on `gameplay_init`; plus the finish
+  predicate, autoplay over parsed and constructed tap charts, and reset behavior.
 - `tests/host/test_wav.c` covers the WAV header validator: canonical headers with 44100 and
   48000 Hz sample rates, unknown chunks and odd-size padding, `fmt ` after `data`, prefix
   buffers where the data payload extends past the buffer, unsupported formats and
@@ -273,12 +276,13 @@ the game:
   `held=2`, `letgo=0`, `missed=0` and `full_combo=1` (with zero mines/lifts and `fakes=1`
   logged).
 - `specials`: stages an unconverted `Specials` folder with a 5 s WAV, `#KEYSOUNDS` metadata
-  and an Easy chart containing a tap, lift, empty row and fake in measure 1 plus four tap
-  rows (with a keysound suffix and `K` event) in measure 2; autoplay releases the lift at
-  its ideal time and the test asserts the song list -> difficulty -> gameplay -> results ->
-  song list sequence with `score=100000000`, `max_combo=6`, `marvelous=6`, all other tap
-  counts 0, `holds=0`, `held=0`, `letgo=0`, `missed=0`, `full_combo=1`, zero mine fields,
-  `lifts=1`, `lift_hits=1` and `fakes=1`.
+  and an Easy chart containing a tap, lift, mine and fake in measure 1 plus four tap rows
+  (with a keysound suffix and `K` event) in measure 2; autoplay releases the lift at its
+  ideal time and avoids the mine, and the test asserts the song list -> difficulty ->
+  gameplay -> results -> song list sequence with `score=100000000`, `max_combo=6`,
+  `marvelous=6`, all other tap counts 0, `holds=0`, `held=0`, `letgo=0`, `missed=0`,
+  `full_combo=1`, `mines=1`, `mine_hits=0`, `mines_avoided=1`, `lifts=1`, `lift_hits=1`
+  and `fakes=1`.
 - `pause`: autoplays `Alpha`, waits for the song clock to pass 0.5 s (after the countdown),
   opens the pause menu with Start, verifies the song clock is frozen while paused, resumes and checks the clock advances, pauses again and selects
   Restart to check the clock resets near zero, then pauses again and selects Exit to return
