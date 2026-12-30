@@ -15,10 +15,10 @@
 
 #define MP3_INPUT_SIZE 8192
 #define AUDIO_PCM_CHUNK_FRAMES 2048
-/* Libvorbis decoding is CPU-heavy and the reader thread outranks the render
- * loop; yield briefly after each decoded chunk so the game keeps drawing
- * smoothly while the audio buffer fills. */
-#define OGG_DECODE_YIELD_US 1000
+/* MP3 and OGG decoding are CPU-heavy and the reader thread outranks the
+ * render loop; yield briefly after each decoded chunk/frame so the game keeps
+ * drawing smoothly while the audio buffer fills. */
+#define AUDIO_DECODE_YIELD_US 1000
 
 static void copy_error(char *error, size_t error_size, const char *message)
 {
@@ -374,6 +374,7 @@ static int decode_mp3(FILE *file, AudioPcmSink sink, void *user,
                      (uint32_t)frame.header.samplerate) != 0) {
                 break;
             }
+            DelayThread(AUDIO_DECODE_YIELD_US);
             total_frames += emit;
             if (have_limit) {
                 output_limit -= emit;
@@ -634,7 +635,7 @@ static int decode_ogg(FILE *file, AudioPcmSink sink, void *user,
         if (frames > 0 && sink(user, pcm, frames, rate) != 0) {
             break;
         }
-        DelayThread(OGG_DECODE_YIELD_US);
+        DelayThread(AUDIO_DECODE_YIELD_US);
         total_frames += frames;
     }
     ov_clear(&vf);
