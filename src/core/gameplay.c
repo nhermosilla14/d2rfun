@@ -3,12 +3,15 @@
 #include <math.h>
 #include <string.h>
 
+/* StepMania-style anti-mash rules: Good (W4) and Boo (W5) award no score,
+ * no gauge gain (Boo drains gauge), and break combo. Only Great or better
+ * (W3+/W2/W1) scores points and extends combo. */
 const JudgementRule JUDGEMENT_RULES[JUDGE_COUNT] = {
     { 0.0225f, 1000, 40 },
     { 0.045f, 700, 30 },
     { 0.090f, 400, 20 },
-    { 0.135f, 200, 10 },
-    { 0.180f, 50, -30 },
+    { 0.135f, 0, 0 },
+    { 0.180f, 0, -40 },
     { 0.0f, 0, -80 },
 };
 
@@ -66,7 +69,9 @@ static int apply_judgement(Gameplay *g, Note *note, int judgement, float now)
 {
     note->state = (uint8_t)(judgement + 1);
     g->score += JUDGEMENT_RULES[judgement].score_value;
-    if (judgement == JUDGE_MISS) {
+    if (judgement >= JUDGE_GOOD) {
+        /* StepMania dance ComboMaintain is W3 (Great): Good, Boo and Miss
+         * all break the combo. */
         g->combo = 0;
     } else {
         g->combo++;

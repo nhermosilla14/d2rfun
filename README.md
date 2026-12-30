@@ -126,16 +126,19 @@ its receptor:
 | Marvelous | within 22.5 ms | 1000 |
 | Perfect | within 45 ms | 700 |
 | Great | within 90 ms | 400 |
-| Good | within 135 ms | 200 |
-| Boo | within 180 ms | 50 |
+| Good | within 135 ms | 0 |
+| Boo | within 180 ms | 0 |
 | Miss | later than 180 ms or not hit | 0 |
 
-Non-Miss hits build combo and score; a Miss breaks the combo. Receptors brighten while
-their lane is held or was just hit, and a judgement flash appears in the middle of the
-screen.
+Only Marvelous, Perfect and Great hits add score and build combo. Good, Boo and Miss break
+the combo (StepMania's default dance combo-maintain threshold is Great), and Good and Boo
+award no points, so mashing buttons across lanes cannot build combo or a high score.
+Receptors brighten while their lane is held or was just hit, and a judgement flash appears
+in the middle of the screen.
 
-The bar in the HUD is a **dance gauge**, not a song timeline. It starts at 50% and rises on
-hits (more for better timing) up to 100%, while Boos and Misses drain it. The filled slots
+The bar in the HUD is a **dance gauge**, not a song timeline. It starts at 50%; Great or
+better hits raise it (more for better timing) up to 100%; Good leaves it unchanged; Boos
+and Misses drain it. The filled slots
 form a traffic-light gradient from red through yellow to green. If the gauge reaches zero,
 the song stops immediately and a **FAILED** screen shows your score. Otherwise, when the
 song ends, the results screen shows your score, max combo and counts for each judgement.
