@@ -60,8 +60,10 @@ files are written next to your songs.
   directly under `D2R/SONGS/`.
 - The song folder must contain a `.sm` file at its top level with at least one
   `dance-single` chart. `.ssc`-only songs are not supported. Charts may use taps (`1`),
-  holds (`2` head, `3` tail) and rolls (`4` head, `3` tail); other note symbols are not
-  supported and are skipped.
+  holds (`2` head, `3` tail), rolls (`4` head, `3` tail) and decorative fakes (`F`).
+  Keysound metadata is accepted: `K` auto-keysound rows, optional `[n]` suffixes on note
+  symbols and `#KEYSOUNDS:file1,file2,...` lists are parsed and retained, but keysound audio
+  is not played. Mines and lifts are not supported yet and are skipped.
 - The audio file named by the `#MUSIC` tag must be in the same folder (subdirectories are
   not supported). Supported formats are MP3, OGG Vorbis, and PCM WAV (16-bit stereo,
   44.1 kHz or 48 kHz). Audio is decoded and resampled on the PS2 during play, so MP3 and
@@ -170,6 +172,11 @@ alive, while holding the lane without re-pressing lets it Let Go. Roll body pres
 add combo or tap judgement counts. Roll Let Go, Held and Missed outcomes use the same
 scoring, gauge, full-combo and results rules as holds; `Held: held/total` counts holds and
 rolls together.
+
+Fakes (`F`) are ghosted translucent arrows that scroll past the receptor as decoration.
+They are never judged, scored or counted in combos, tap counts, scoring units or finishing,
+pressing near them does nothing, and autoplay ignores them. `K` auto-keysound events and
+keysound indices are metadata only; they draw nothing and have no gameplay effect.
 
 The bar in the HUD is a **dance gauge**, not a song timeline. It starts at 50% (500 of
 1000) and uses the per-row gauge deltas in the table above, clamped to 0-100%. The filled

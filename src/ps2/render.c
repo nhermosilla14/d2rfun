@@ -149,6 +149,12 @@ static u64 tex_full_color(void)
     return GS_SETREG_RGBAQ(0x80, 0x80, 0x80, 0x80, 0);
 }
 
+/* Ghosted translucent tint for decorative fake arrows. */
+static u64 fake_note_color(void)
+{
+    return GS_SETREG_RGBAQ(0x50, 0x48, 0x68, 0x40, 0);
+}
+
 static void draw_solid(float x1, float y1, float x2, float y2, u32 color)
 {
     gsKit_prim_sprite(g_gs, x1, y1, x2, y2, 0, to_rgbaq(color));
@@ -958,7 +964,9 @@ void render_gameplay(const char *title, const Chart *chart, const Gameplay *play
             float tail_y;
             float brightness;
 
-            if (note->kind == NOTE_KIND_TAP || note->lane >= SIM_LANES) {
+            if ((note->kind != NOTE_KIND_HOLD &&
+                 note->kind != NOTE_KIND_ROLL) ||
+                note->lane >= SIM_LANES) {
                 continue;
             }
             center_x = (float)LANE_FIRST_X + ARROW_INSET +
@@ -1019,8 +1027,25 @@ void render_gameplay(const char *title, const Chart *chart, const Gameplay *play
             if (note->state != NOTE_UNJUDGED || note->lane >= SIM_LANES) {
                 continue;
             }
+            if (note->kind != NOTE_KIND_TAP &&
+                note->kind != NOTE_KIND_HOLD &&
+                note->kind != NOTE_KIND_ROLL &&
+                note->kind != NOTE_KIND_FAKE) {
+                continue;
+            }
             y = (float)RECEPTOR_Y + (note->time - timeline) * SCROLL_SPEED;
             x = LANE_FIRST_X + ARROW_INSET + (int)note->lane * LANE_WIDTH;
+            if (note->kind == NOTE_KIND_FAKE) {
+                if (note->time < timeline) {
+                    continue;
+                }
+                draw_texture_clipped(&g_arrow_tex[SIM_LANES + note->lane],
+                                     (float)x, y, (float)ARROW_SIZE,
+                                     (float)PLAYFIELD_TOP,
+                                     (float)PLAYFIELD_BOTTOM,
+                                     fake_note_color());
+                continue;
+            }
             draw_texture_clipped(&g_arrow_tex[SIM_LANES + note->lane],
                                  (float)x, y, (float)ARROW_SIZE,
                                  (float)PLAYFIELD_TOP,

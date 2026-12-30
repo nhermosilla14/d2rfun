@@ -56,6 +56,7 @@ static void make_chart(const float *times, const uint8_t *lanes, int count)
         chart.notes[i].state = NOTE_UNJUDGED;
         chart.notes[i].kind = NOTE_KIND_TAP;
         chart.notes[i].hold_state = HOLD_IDLE;
+        chart.notes[i].keysound_index = -1;
     }
 }
 
@@ -71,6 +72,7 @@ static void make_hold_chart(const float *times, const float *ends,
         chart.notes[i].state = NOTE_UNJUDGED;
         chart.notes[i].kind = NOTE_KIND_HOLD;
         chart.notes[i].hold_state = HOLD_IDLE;
+        chart.notes[i].keysound_index = -1;
     }
 }
 
@@ -2007,6 +2009,226 @@ static void test_roll_init_resets_state(void)
     CHECK(gameplay_holds_resolved(&gp, &chart) == 0);
 }
 
+static void test_fakes_excluded_from_gameplay(void)
+{
+    memset(&chart, 0, sizeof chart);
+    chart.note_count = 6;
+
+    chart.notes[0].time = 0.0f;
+    chart.notes[0].lane = 0;
+    chart.notes[0].kind = NOTE_KIND_TAP;
+    chart.notes[0].keysound_index = 7;
+
+    chart.notes[1].time = 0.0f;
+    chart.notes[1].end_time = 0.0f;
+    chart.notes[1].lane = 1;
+    chart.notes[1].kind = NOTE_KIND_FAKE;
+    chart.notes[1].state = 5;
+    chart.notes[1].offset = 1.0f;
+    chart.notes[1].life = 0.5f;
+    chart.notes[1].hold_state = HOLD_ACTIVE;
+
+    chart.notes[2].time = 4.5f;
+    chart.notes[2].end_time = 4.5f;
+    chart.notes[2].lane = 2;
+    chart.notes[2].kind = NOTE_KIND_FAKE;
+
+    chart.notes[3].time = 1.0f;
+    chart.notes[3].end_time = 2.0f;
+    chart.notes[3].lane = 3;
+    chart.notes[3].kind = NOTE_KIND_HOLD;
+
+    chart.notes[4].time = 1.0f;
+    chart.notes[4].end_time = 1.0f;
+    chart.notes[4].lane = 1;
+    chart.notes[4].kind = NOTE_KIND_FAKE;
+
+    chart.notes[5].time = 3.0f;
+    chart.notes[5].end_time = 3.0f;
+    chart.notes[5].lane = 0;
+    chart.notes[5].kind = NOTE_KIND_TAP;
+
+    chart.keysound_file_count = 1;
+    memcpy(chart.keysound_files[0], "click.wav", 10);
+    chart.keysound_event_count = 1;
+    chart.keysound_events[0].time = 0.5f;
+    chart.keysound_events[0].index = 2;
+
+    gameplay_init(&gp, &chart);
+    CHECK(gp.notes_total == 3);
+    CHECK(gp.notes_judged == 0);
+    CHECK(gp.fakes_total == 3);
+    CHECK(gp.sustained_total == 1);
+    CHECK(gp.scoring_units == 4);
+    CHECK(chart.notes[0].keysound_index == 7);
+    CHECK(chart.notes[1].state == NOTE_UNJUDGED);
+    CHECK(chart.notes[1].offset == 0.0f);
+    CHECK(chart.notes[1].life == 0.0f);
+    CHECK(chart.notes[1].hold_state == HOLD_IDLE);
+    CHECK(chart.notes[2].state == NOTE_UNJUDGED);
+    CHECK(chart.notes[4].state == NOTE_UNJUDGED);
+
+    CHECK(gameplay_press(&gp, &chart, 0, 0.0f) == JUDGE_MARVELOUS);
+    CHECK(gp.combo == 1);
+    CHECK(gp.max_combo == 1);
+    CHECK(gp.score == 10000000);
+    CHECK(gp.gauge == 508);
+    CHECK(gp.counts[JUDGE_MARVELOUS] == 1);
+    CHECK(gp.notes_judged == 1);
+    CHECK(chart.notes[1].state == NOTE_UNJUDGED);
+    CHECK(gp.last_judgement == JUDGE_MARVELOUS);
+
+    CHECK(gameplay_press(&gp, &chart, 1, 0.0f) == -1);
+    CHECK(gameplay_press(&gp, &chart, 2, 4.5f) == -1);
+    CHECK(gameplay_press(&gp, &chart, 1, 1.0f) == -1);
+    CHECK(gp.notes_judged == 1);
+    CHECK(gp.combo == 1);
+    CHECK(chart.notes[1].state == NOTE_UNJUDGED);
+    CHECK(chart.notes[2].state == NOTE_UNJUDGED);
+    CHECK(chart.notes[4].state == NOTE_UNJUDGED);
+
+    CHECK(gameplay_press(&gp, &chart, 3, 1.0f) == JUDGE_MARVELOUS);
+    CHECK(gp.combo == 2);
+    CHECK(gp.max_combo == 2);
+    CHECK(gp.score == 30000000);
+    CHECK(gp.gauge == 516);
+    CHECK(gp.counts[JUDGE_MARVELOUS] == 2);
+    CHECK(gp.notes_judged == 2);
+    CHECK(chart.notes[3].hold_state == HOLD_ACTIVE);
+
+    CHECK(gameplay_update_holds(&gp, &chart, 1.0f, 1u << 3, hold_events,
+                                8) == 0);
+    CHECK(gameplay_update_holds(&gp, &chart, 2.0f, 1u << 3, hold_events,
+                                8) == 1);
+    CHECK(hold_events[0].lane == 3);
+    CHECK(hold_events[0].outcome == HOLD_OUTCOME_HELD);
+    CHECK(gp.sustained_held == 1);
+    CHECK(gp.notes_judged == 2);
+    CHECK(gp.score == 60000000);
+    CHECK(gp.gauge == 524);
+    CHECK(gp.combo == 2);
+    CHECK(gp.full_combo == 1);
+    CHECK(chart.notes[1].state == NOTE_UNJUDGED);
+    CHECK(chart.notes[2].state == NOTE_UNJUDGED);
+    CHECK(chart.notes[4].state == NOTE_UNJUDGED);
+
+    CHECK(gameplay_advance(&gp, &chart, 3.2f, events, 8) == 1);
+    CHECK(events[0].lane == 0);
+    CHECK(events[0].judgement == JUDGE_MISS);
+    CHECK(gp.counts[JUDGE_MISS] == 1);
+    CHECK(gp.notes_judged == 3);
+    CHECK(gp.score == 60000000);
+    CHECK(gp.point_bonus_remaining == 0);
+    CHECK(gp.gauge == 444);
+    CHECK(gp.combo == 0);
+    CHECK(gp.full_combo == 0);
+    CHECK(gameplay_all_judged(&gp) == 1);
+    CHECK(gameplay_holds_resolved(&gp, &chart) == 1);
+    CHECK(chart.notes[1].state == NOTE_UNJUDGED);
+    CHECK(chart.notes[2].state == NOTE_UNJUDGED);
+    CHECK(chart.notes[4].state == NOTE_UNJUDGED);
+
+    /* Fakes do not extend the last-note grace time. */
+    CHECK(gameplay_check_finished(&gp, &chart, 5.4f, 0) == 0);
+    CHECK(gameplay_check_finished(&gp, &chart, 5.5f, 0) == 1);
+
+    gameplay_init(&gp, &chart);
+    CHECK(gp.fakes_total == 3);
+    CHECK(gp.notes_total == 3);
+    CHECK(gp.notes_judged == 0);
+    CHECK(gp.sustained_total == 1);
+    CHECK(gp.sustained_held == 0);
+    CHECK(gp.scoring_units == 4);
+    CHECK(gp.score == 0);
+    CHECK(gp.gauge == GAMEPLAY_GAUGE_START);
+    CHECK(gp.combo == 0);
+    CHECK(gp.full_combo == 1);
+}
+
+static void test_fakes_autoplay_and_keysound_only(void)
+{
+    const float times[] = { 0.0f, 0.0f, 0.5f, 1.0f };
+    const uint8_t lanes[] = { 0, 1, 2, 0 };
+    make_chart(times, lanes, 4);
+    chart.notes[1].kind = NOTE_KIND_FAKE;
+    chart.notes[2].kind = NOTE_KIND_FAKE;
+    chart.keysound_file_count = 1;
+    memcpy(chart.keysound_files[0], "click.wav", 10);
+    chart.keysound_event_count = 1;
+    chart.keysound_events[0].time = 0.5f;
+    chart.keysound_events[0].index = 0;
+
+    gameplay_init(&gp, &chart);
+    CHECK(gp.notes_total == 2);
+    CHECK(gp.fakes_total == 2);
+    CHECK(gp.scoring_units == 2);
+
+    int pressed = 0;
+    int misses = 0;
+    for (int step = 0; step <= 150; step++) {
+        float now = (float)step * 0.01f;
+        uint8_t held = 0;
+        int written;
+
+        pressed += gameplay_autoplay(&gp, &chart, now, &held);
+        while ((written = gameplay_advance(&gp, &chart, now, events, 8)) > 0) {
+            misses += written;
+        }
+        CHECK(gameplay_update_holds(&gp, &chart, now, held, hold_events,
+                                    8) == 0);
+    }
+
+    CHECK(pressed == 2);
+    CHECK(misses == 0);
+    CHECK(gp.notes_judged == 2);
+    CHECK(gp.counts[JUDGE_MARVELOUS] == 2);
+    CHECK(gp.score == 100000000);
+    CHECK(gp.gauge == 516);
+    CHECK(gp.combo == 2);
+    CHECK(gp.max_combo == 2);
+    CHECK(gp.full_combo == 1);
+    CHECK(gp.sustained_total == 0);
+    CHECK(gp.sustained_held == 0);
+    CHECK(gp.fakes_total == 2);
+    CHECK(chart.notes[1].state == NOTE_UNJUDGED);
+    CHECK(chart.notes[2].state == NOTE_UNJUDGED);
+    CHECK(gameplay_all_judged(&gp) == 1);
+    CHECK(gameplay_holds_resolved(&gp, &chart) == 1);
+    CHECK(gameplay_check_finished(&gp, &chart, 1.0f, 1) == 1);
+
+    const char *ks_sm =
+        "#TITLE:K;\n"
+        "#MUSIC:m.ogg;\n"
+        "#BPMS:0=120;\n"
+        "#KEYSOUNDS: click.wav , beep.ogg;\n"
+        "#NOTES:dance-single::Easy:1:0,0,0,0,0:\n"
+        "K[0]000\n"
+        "K[1]000\n"
+        ";";
+    CHECK(sim_parse(ks_sm, strlen(ks_sm), &chart) == SIM_OK);
+    CHECK(chart.note_count == 0);
+    CHECK(chart.keysound_file_count == 2);
+    CHECK(chart.keysound_event_count == 2);
+    gameplay_init(&gp, &chart);
+    CHECK(gp.notes_total == 0);
+    CHECK(gp.fakes_total == 0);
+    CHECK(gp.sustained_total == 0);
+    CHECK(gp.scoring_units == 0);
+    CHECK(gp.score == 0);
+    CHECK(gp.gauge == GAMEPLAY_GAUGE_START);
+    CHECK(gameplay_all_judged(&gp) == 1);
+    CHECK(gameplay_holds_resolved(&gp, &chart) == 1);
+    CHECK(gameplay_press(&gp, &chart, 0, 0.0f) == -1);
+    CHECK(gameplay_advance(&gp, &chart, 10.0f, events, 8) == 0);
+    {
+        uint8_t held = 1;
+        CHECK(gameplay_autoplay(&gp, &chart, 10.0f, &held) == 0);
+        CHECK(held == 0);
+    }
+    CHECK(gameplay_check_finished(&gp, &chart, 2.49f, 0) == 0);
+    CHECK(gameplay_check_finished(&gp, &chart, 2.5f, 0) == 1);
+}
+
 int main(void)
 {
     run_test("judgement_rules_table", test_judgement_rules_table);
@@ -2063,6 +2285,10 @@ int main(void)
     run_test("roll_autoplay_repress_and_held",
              test_roll_autoplay_repress_and_held);
     run_test("roll_init_resets_state", test_roll_init_resets_state);
+    run_test("fakes_excluded_from_gameplay",
+             test_fakes_excluded_from_gameplay);
+    run_test("fakes_autoplay_and_keysound_only",
+             test_fakes_autoplay_and_keysound_only);
 
     printf("%d tests run, %d failures\n", tests_run, failures);
     return failures == 0 ? 0 : 1;

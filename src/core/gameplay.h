@@ -72,6 +72,7 @@ typedef struct {
     int counts[JUDGE_COUNT];
     int notes_total;
     int notes_judged;
+    int fakes_total;
     int sustained_total;
     int sustained_held;
     int sustained_letgo;
@@ -108,10 +109,11 @@ const char *judgement_name(int judgement);
 
 /* Resets the gameplay counters, sets the dance gauge to
  * GAMEPLAY_GAUGE_START, full_combo to 1, point_bonus_remaining to
- * GAMEPLAY_SCORE_MAX, clears sustained counters/clock and sets scoring_units
- * to distinct head rows plus each non-tap note (holds and rolls). Every note
- * of chart is marked unjudged with offset 0, life 0 and hold_state HOLD_IDLE.
- * chart may be NULL (empty session). */
+ * GAMEPLAY_SCORE_MAX, clears sustained counters/clock, counts fakes_total and
+ * sets notes_total/scoring_units using playable tap/hold/roll notes only
+ * (fakes and keysound events are ignored). Every note of chart is marked
+ * unjudged with offset 0, life 0 and hold_state HOLD_IDLE. chart may be NULL
+ * (empty session). */
 void gameplay_init(Gameplay *g, Chart *chart);
 
 /* Applies the next StepMania ScoreKeeperNormal scoring event for the current
@@ -179,14 +181,15 @@ int gameplay_holds_resolved(const Gameplay *g, const Chart *chart);
 /* Whether the dance gauge reached zero, ending the session early. */
 int gameplay_failed(const Gameplay *g);
 
-/* Whether every note of the session has been judged (true for an empty
- * chart). */
+/* Whether every playable note of the session has been judged (true for an
+ * empty or fake-only chart). */
 int gameplay_all_judged(const Gameplay *g);
 
-/* Updates and returns g->finished. It becomes 1 once all notes are judged,
- * every sustained note is resolved, and either audio_finished is non-zero or
- * now >= the latest note head/tail time + GAMEPLAY_END_GRACE_SEC (0.0f for a
- * chart with no notes), and stays 1 until gameplay_init. */
+/* Updates and returns g->finished. It becomes 1 once all playable notes are
+ * judged, every sustained note is resolved, and either audio_finished is
+ * non-zero or now >= the latest playable note head/tail time +
+ * GAMEPLAY_END_GRACE_SEC (0.0f for a chart with no playable notes), and stays
+ * 1 until gameplay_init. */
 int gameplay_check_finished(Gameplay *g, const Chart *chart, float now,
                             int audio_finished);
 

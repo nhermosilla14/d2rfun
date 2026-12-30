@@ -37,6 +37,17 @@ static int chart_note_count(const Chart *chart)
     return count;
 }
 
+static int is_playable_note(const Note *note)
+{
+    return note->kind == NOTE_KIND_TAP || note->kind == NOTE_KIND_HOLD ||
+           note->kind == NOTE_KIND_ROLL;
+}
+
+static int is_sustained_note(const Note *note)
+{
+    return note->kind == NOTE_KIND_HOLD || note->kind == NOTE_KIND_ROLL;
+}
+
 static int count_scoring_units(const Chart *chart)
 {
     int count = chart_note_count(chart);
@@ -45,7 +56,13 @@ static int count_scoring_units(const Chart *chart)
     for (int i = 0; i < count; i++) {
         int seen = 0;
 
+        if (!is_playable_note(&chart->notes[i])) {
+            continue;
+        }
         for (int j = 0; j < i; j++) {
+            if (!is_playable_note(&chart->notes[j])) {
+                continue;
+            }
             if (chart->notes[j].time == chart->notes[i].time) {
                 seen = 1;
                 break;
@@ -124,7 +141,7 @@ static void resolve_row(Gameplay *g, Chart *chart, float row_time, float now)
         Note *note = &chart->notes[i];
         int note_result;
 
-        if (note->time != row_time) {
+        if (!is_playable_note(note) || note->time != row_time) {
             continue;
         }
         note_result = note_judgement(note);
@@ -181,7 +198,7 @@ static int apply_note_judgement(Gameplay *g, Chart *chart, int index,
 
     note->state = (uint8_t)(judgement + 1);
     note->offset = offset;
-    if (note->kind != NOTE_KIND_TAP) {
+    if (is_sustained_note(note)) {
         if (judgement == JUDGE_MISS) {
             note->hold_state = HOLD_PENDING_MISS;
             note->life = 0.0f;
@@ -212,6 +229,8 @@ void gameplay_init(Gameplay *g, Chart *chart)
         return;
     }
     int count = chart_note_count(chart);
+    int playable = 0;
+
     for (int i = 0; i < count; i++) {
         Note *note = &chart->notes[i];
 
@@ -219,11 +238,16 @@ void gameplay_init(Gameplay *g, Chart *chart)
         note->offset = 0.0f;
         note->life = 0.0f;
         note->hold_state = HOLD_IDLE;
-        if (note->kind != NOTE_KIND_TAP) {
+        if (is_sustained_note(note)) {
             g->sustained_total++;
+        } else if (note->kind == NOTE_KIND_FAKE) {
+            g->fakes_total++;
+        }
+        if (is_playable_note(note)) {
+            playable++;
         }
     }
-    g->notes_total = count;
+    g->notes_total = playable;
     g->scoring_units = count_scoring_units(chart) + g->sustained_total;
 }
 
@@ -256,7 +280,8 @@ int gameplay_press(Gameplay *g, Chart *chart, int lane, float now)
     int best = -1;
     for (int i = 0; i < count; i++) {
         const Note *note = &chart->notes[i];
-        if (note->lane != (uint8_t)lane || note->state != NOTE_UNJUDGED) {
+        if (!is_playable_note(note) || note->lane != (uint8_t)lane ||
+            note->state != NOTE_UNJUDGED) {
             continue;
         }
         if (!(note->time >= now - window)) {
@@ -287,7 +312,7 @@ static int find_oldest_miss(const Chart *chart, float now, float window)
     int best = -1;
     for (int i = 0; i < count; i++) {
         const Note *note = &chart->notes[i];
-        if (note->state != NOTE_UNJUDGED) {
+        if (!is_playable_note(note) || note->state != NOTE_UNJUDGED) {
             continue;
         }
         if (!(now - note->time > window)) {
@@ -362,7 +387,7 @@ int gameplay_update_holds(Gameplay *g, Chart *chart, float now,
         Note *note = &chart->notes[i];
         uint8_t lane_bit;
 
-        if (note->kind == NOTE_KIND_TAP) {
+        if (!is_sustained_note(note)) {
             continue;
         }
         if (note->hold_state == HOLD_PENDING_MISS) {
@@ -438,7 +463,7 @@ int gameplay_holds_resolved(const Gameplay *g, const Chart *chart)
     for (int i = 0; i < count; i++) {
         const Note *note = &chart->notes[i];
 
-        if (note->kind == NOTE_KIND_TAP) {
+        if (!is_sustained_note(note)) {
             continue;
         }
         if (note->hold_state != HOLD_HELD &&
@@ -475,24 +500,21 @@ int gameplay_check_finished(Gameplay *g, const Chart *chart, float now,
     float last_note_time = 0.0f;
     if (chart != NULL) {
         int count = chart_note_count(chart);
-        if (count > 0) {
-            const Note *first = &chart->notes[0];
+        int found = 0;
 
-            last_note_time = first->time;
-            if (first->kind != NOTE_KIND_TAP &&
-                first->end_time > last_note_time) {
-                last_note_time = first->end_time;
+        for (int i = 0; i < count; i++) {
+            const Note *note = &chart->notes[i];
+
+            if (!is_playable_note(note)) {
+                continue;
             }
-            for (int i = 1; i < count; i++) {
-                const Note *note = &chart->notes[i];
-
-                if (note->time > last_note_time) {
-                    last_note_time = note->time;
-                }
-                if (note->kind != NOTE_KIND_TAP &&
-                    note->end_time > last_note_time) {
-                    last_note_time = note->end_time;
-                }
+            if (!found || note->time > last_note_time) {
+                last_note_time = note->time;
+                found = 1;
+            }
+            if (is_sustained_note(note) &&
+                note->end_time > last_note_time) {
+                last_note_time = note->end_time;
             }
         }
     }
@@ -515,7 +537,7 @@ int gameplay_autoplay(Gameplay *g, Chart *chart, float now,
     int pressed = 0;
     for (int i = 0; i < count; i++) {
         Note *note = &chart->notes[i];
-        if (note->state != NOTE_UNJUDGED) {
+        if (!is_playable_note(note) || note->state != NOTE_UNJUDGED) {
             continue;
         }
         if (!(note->time <= now)) {
@@ -528,7 +550,7 @@ int gameplay_autoplay(Gameplay *g, Chart *chart, float now,
     for (int i = 0; i < count; i++) {
         Note *note = &chart->notes[i];
 
-        if (note->lane >= SIM_LANES ||
+        if (note->lane >= SIM_LANES || !is_sustained_note(note) ||
             note->hold_state != HOLD_ACTIVE) {
             continue;
         }

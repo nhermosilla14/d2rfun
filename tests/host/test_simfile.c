@@ -176,7 +176,10 @@ static void test_constant_bpm_notes(void)
         CHECK(chart.notes[i].life == 0.0f);
         CHECK(chart.notes[i].kind == NOTE_KIND_TAP);
         CHECK(chart.notes[i].hold_state == HOLD_IDLE);
+        CHECK(chart.notes[i].keysound_index == -1);
     }
+    CHECK(chart.keysound_file_count == 0);
+    CHECK(chart.keysound_event_count == 0);
     CHECK_NEAR(chart_beat_to_time(&chart, 8.0f), 4.0f, 1e-5f);
 }
 
@@ -347,12 +350,12 @@ static void test_unsupported_symbols(void)
         "#NOTES:dance-single::Easy:1:0,0,0,0,0:\n"
         "1000\n"
         "2000\n"
-        "3X0M\n"
+        "3XLM\n"
         "0001\n"
         ";";
     CHECK(parse_str(text, &chart) == SIM_OK);
     CHECK(chart.note_count == 3);
-    CHECK(chart.skipped_symbols == 2);
+    CHECK(chart.skipped_symbols == 3);
     CHECK(chart.notes[0].lane == 0);
     CHECK_NEAR(chart.notes[0].time, 0.0f, 1e-6f);
     CHECK(chart.notes[0].kind == NOTE_KIND_TAP);
@@ -551,6 +554,289 @@ static void test_roll_parser_unclosed_and_unmatched(void)
     CHECK(chart.notes[0].kind == NOTE_KIND_TAP);
     CHECK(chart.notes[0].lane == 0);
     CHECK_NEAR(chart.notes[0].time, 1.5f, 1e-6f);
+}
+
+static void test_keysound_suffix_parsing(void)
+{
+    const char *text =
+        "#TITLE:t;\n"
+        "#MUSIC:m.ogg;\n"
+        "#BPMS:0=120;\n"
+        "#NOTES:dance-single::Easy:1:0,0,0,0,0:\n"
+        "1[5]0[9]0[1]0\n"
+        "2[32767]4[12]F[30]0\n"
+        "3[7]3[8]0[2]0\n"
+        ";";
+    CHECK(parse_str(text, &chart) == SIM_OK);
+    CHECK(chart.note_count == 4);
+    CHECK(chart.skipped_symbols == 0);
+    CHECK(chart.keysound_event_count == 0);
+    CHECK(chart.keysound_file_count == 0);
+
+    CHECK(chart.notes[0].kind == NOTE_KIND_TAP);
+    CHECK(chart.notes[0].lane == 0);
+    CHECK(chart.notes[0].keysound_index == 5);
+    CHECK_NEAR(chart.notes[0].time, 0.0f, 1e-5f);
+
+    CHECK(chart.notes[1].kind == NOTE_KIND_HOLD);
+    CHECK(chart.notes[1].lane == 0);
+    CHECK(chart.notes[1].keysound_index == 32767);
+    CHECK_NEAR(chart.notes[1].time, 0.6666667f, 1e-5f);
+    CHECK_NEAR(chart.notes[1].end_time, 1.3333334f, 1e-5f);
+
+    CHECK(chart.notes[2].kind == NOTE_KIND_ROLL);
+    CHECK(chart.notes[2].lane == 1);
+    CHECK(chart.notes[2].keysound_index == 12);
+    CHECK_NEAR(chart.notes[2].time, 0.6666667f, 1e-5f);
+    CHECK_NEAR(chart.notes[2].end_time, 1.3333334f, 1e-5f);
+
+    CHECK(chart.notes[3].kind == NOTE_KIND_FAKE);
+    CHECK(chart.notes[3].lane == 2);
+    CHECK(chart.notes[3].keysound_index == 30);
+    CHECK_NEAR(chart.notes[3].time, 0.6666667f, 1e-5f);
+    CHECK_NEAR(chart.notes[3].end_time, 0.6666667f, 1e-5f);
+    CHECK(chart.notes[3].state == NOTE_UNJUDGED);
+    CHECK(chart.notes[3].hold_state == HOLD_IDLE);
+}
+
+static void test_keysound_suffix_malformed_and_columns(void)
+{
+    const char *malformed =
+        "#TITLE:t;#MUSIC:m.ogg;#BPMS:0=120;"
+        "#NOTES:dance-single::Easy:1:0,0,0,0,0:\n"
+        "1[]1[12x]1[32768]1[123\n"
+        ";";
+    CHECK(parse_str(malformed, &chart) == SIM_OK);
+    CHECK(chart.note_count == 4);
+    CHECK(chart.skipped_symbols == 0);
+    for (int i = 0; i < 4; i++) {
+        CHECK(chart.notes[i].kind == NOTE_KIND_TAP);
+        CHECK(chart.notes[i].lane == (uint8_t)i);
+        CHECK(chart.notes[i].keysound_index == -1);
+        CHECK_NEAR(chart.notes[i].time, 0.0f, 1e-6f);
+    }
+
+    const char *five =
+        "#TITLE:t;#MUSIC:m.ogg;#BPMS:0=120;"
+        "#NOTES:dance-single::Easy:1:0,0,0,0,0:\n"
+        "1[0]1[1]1[2]1[3]1[4]\n"
+        ";";
+    CHECK(parse_str(five, &chart) == SIM_ERR_SYNTAX);
+}
+
+static void test_keysound_tag_and_multichart_copy(void)
+{
+    const char *text =
+        "#TITLE:Multi;\n"
+        "#MUSIC:m.ogg;\n"
+        "#BPMS:0=120;\n"
+        "#KEYSOUNDS: click.wav , beep.ogg ,, ;\n"
+        "#NOTES:dance-single::Easy:1:0,0,0,0,0:\n"
+        "1[7]K[2]\n"
+        ";\n"
+        "#NOTES:dance-single::Hard:2:0,0,0,0,0:\n"
+        "01[3]0K\n"
+        ";\n";
+    static Chart charts[2];
+    int count = 0;
+
+    CHECK(sim_parse_charts(text, strlen(text), charts, 2, &count) == SIM_OK);
+    CHECK(count == 2);
+    for (int i = 0; i < 2; i++) {
+        CHECK(charts[i].keysound_file_count == 2);
+        CHECK(strcmp(charts[i].keysound_files[0], "click.wav") == 0);
+        CHECK(strcmp(charts[i].keysound_files[1], "beep.ogg") == 0);
+    }
+    CHECK(strcmp(charts[0].difficulty, "Easy") == 0);
+    CHECK(charts[0].note_count == 1);
+    CHECK(charts[0].notes[0].keysound_index == 7);
+    CHECK(charts[0].keysound_event_count == 1);
+    CHECK(charts[0].keysound_events[0].index == 2);
+    CHECK(strcmp(charts[1].difficulty, "Hard") == 0);
+    CHECK(charts[1].note_count == 1);
+    CHECK(charts[1].notes[0].keysound_index == 3);
+    CHECK(charts[1].keysound_event_count == 1);
+    CHECK(charts[1].keysound_events[0].index == -1);
+
+    const char *absent =
+        "#TITLE:t;#MUSIC:m.ogg;#BPMS:0=120;"
+        "#NOTES:dance-single::Easy:1:0,0,0,0,0:\n1000\n;";
+    CHECK(parse_str(absent, &chart) == SIM_OK);
+    CHECK(chart.keysound_file_count == 0);
+
+    const char *empty =
+        "#TITLE:t;#MUSIC:m.ogg;#BPMS:0=120;#KEYSOUNDS: , , ;"
+        "#NOTES:dance-single::Easy:1:0,0,0,0,0:\n1000\n;";
+    CHECK(parse_str(empty, &chart) == SIM_OK);
+    CHECK(chart.keysound_file_count == 0);
+
+    const char *bad_tag =
+        "#TITLE:t;#MUSIC:m.ogg;#BPMS:0=120;#KEYSOUNDS:click.wav";
+    CHECK(parse_str(bad_tag, &chart) == SIM_ERR_SYNTAX);
+}
+
+static void test_keysound_tag_limit(void)
+{
+    static char text[4096];
+    size_t used = 0;
+
+    used += (size_t)snprintf(text + used, sizeof text - used,
+                             "#TITLE:t;#MUSIC:m.ogg;#BPMS:0=120;#KEYSOUNDS:");
+    for (int i = 0; i < 18; i++) {
+        used += (size_t)snprintf(text + used, sizeof text - used, "%sks%d",
+                                 i == 0 ? "" : ",", i);
+    }
+    snprintf(text + used, sizeof text - used,
+             ";#NOTES:dance-single::Easy:1:0,0,0,0,0:\n1000\n;");
+    CHECK(parse_str(text, &chart) == SIM_OK);
+    CHECK(chart.keysound_file_count == 16);
+    CHECK(strcmp(chart.keysound_files[0], "ks0") == 0);
+    CHECK(strcmp(chart.keysound_files[15], "ks15") == 0);
+}
+
+static void test_keysound_events_and_mapping(void)
+{
+    const char *text =
+        "#TITLE:t;\n"
+        "#MUSIC:m.ogg;\n"
+        "#BPMS:0=120,4=240;\n"
+        "#STOPS:2=1.0;\n"
+        "#NOTES:dance-single::Easy:1:0,0,0,0,0:\n"
+        "K[4]1[3]K0\n"
+        "0000\n"
+        "0K[7]00\n"
+        "0000\n"
+        ",\n"
+        "K000\n"
+        "K[9]00\n"
+        "0000\n"
+        "0000\n"
+        ";";
+    CHECK(parse_str(text, &chart) == SIM_OK);
+    CHECK(chart.skipped_symbols == 0);
+    CHECK(chart.note_count == 1);
+    CHECK(chart.notes[0].kind == NOTE_KIND_TAP);
+    CHECK(chart.notes[0].lane == 1);
+    CHECK(chart.notes[0].keysound_index == 3);
+    CHECK_NEAR(chart.notes[0].time, 0.0f, 1e-5f);
+
+    CHECK(chart.keysound_event_count == 5);
+    CHECK(chart.keysound_events[0].index == 4);
+    CHECK_NEAR(chart.keysound_events[0].time, 0.0f, 1e-5f);
+    CHECK(chart.keysound_events[1].index == -1);
+    CHECK_NEAR(chart.keysound_events[1].time, 0.0f, 1e-5f);
+    CHECK(chart.keysound_events[2].index == 7);
+    CHECK_NEAR(chart.keysound_events[2].time, 1.0f, 1e-5f);
+    CHECK(chart.keysound_events[3].index == -1);
+    CHECK_NEAR(chart.keysound_events[3].time, 3.0f, 1e-5f);
+    CHECK(chart.keysound_events[4].index == 9);
+    CHECK_NEAR(chart.keysound_events[4].time, 3.25f, 1e-5f);
+}
+
+static void build_keysound_rows_chart(char *buf, size_t size, int events)
+{
+    size_t used = 0;
+
+    used += (size_t)snprintf(buf + used, size - used,
+                             "#TITLE:t;#MUSIC:m.ogg;#BPMS:0=120;%s\n",
+                             NOTES_FIELD);
+    for (int i = 0; i < events; i++) {
+        used += (size_t)snprintf(buf + used, size - used, "K\n");
+    }
+    snprintf(buf + used, size - used, ";");
+}
+
+static void test_keysound_event_limit(void)
+{
+    static char text[4096];
+
+    build_keysound_rows_chart(text, sizeof text, SIM_MAX_KEYSOUND_EVENTS);
+    CHECK(parse_str(text, &chart) == SIM_OK);
+    CHECK(chart.keysound_event_count == SIM_MAX_KEYSOUND_EVENTS);
+    CHECK(chart.note_count == 0);
+
+    build_keysound_rows_chart(text, sizeof text, SIM_MAX_KEYSOUND_EVENTS + 1);
+    CHECK(parse_str(text, &chart) == SIM_ERR_TOO_MANY_EVENTS);
+}
+
+static void test_fake_parser(void)
+{
+    const char *text =
+        "#TITLE:t;\n"
+        "#MUSIC:m.ogg;\n"
+        "#BPMS:0=120;\n"
+        "#NOTES:dance-single::Easy:1:0,0,0,0,0:\n"
+        "F[1]000\n"
+        "2000\n"
+        "0F[2]00\n"
+        "3000\n"
+        ",\n"
+        "000F\n"
+        "1000\n"
+        "0000\n"
+        "0000\n"
+        ";";
+    CHECK(parse_str(text, &chart) == SIM_OK);
+    CHECK(chart.note_count == 5);
+    CHECK(chart.skipped_symbols == 0);
+
+    CHECK(chart.notes[0].kind == NOTE_KIND_FAKE);
+    CHECK(chart.notes[0].lane == 0);
+    CHECK(chart.notes[0].keysound_index == 1);
+    CHECK_NEAR(chart.notes[0].time, 0.0f, 1e-6f);
+    CHECK_NEAR(chart.notes[0].end_time, 0.0f, 1e-6f);
+    CHECK(chart.notes[0].state == NOTE_UNJUDGED);
+    CHECK(chart.notes[0].hold_state == HOLD_IDLE);
+
+    CHECK(chart.notes[1].kind == NOTE_KIND_HOLD);
+    CHECK(chart.notes[1].lane == 0);
+    CHECK(chart.notes[1].keysound_index == -1);
+    CHECK_NEAR(chart.notes[1].time, 0.5f, 1e-6f);
+    CHECK_NEAR(chart.notes[1].end_time, 1.5f, 1e-6f);
+
+    CHECK(chart.notes[2].kind == NOTE_KIND_FAKE);
+    CHECK(chart.notes[2].lane == 1);
+    CHECK(chart.notes[2].keysound_index == 2);
+    CHECK_NEAR(chart.notes[2].time, 1.0f, 1e-6f);
+
+    CHECK(chart.notes[3].kind == NOTE_KIND_FAKE);
+    CHECK(chart.notes[3].lane == 3);
+    CHECK(chart.notes[3].keysound_index == -1);
+    CHECK_NEAR(chart.notes[3].time, 2.0f, 1e-6f);
+
+    CHECK(chart.notes[4].kind == NOTE_KIND_TAP);
+    CHECK(chart.notes[4].lane == 0);
+    CHECK_NEAR(chart.notes[4].time, 2.5f, 1e-6f);
+}
+
+static void build_dense_fake_chart(char *buf, size_t size, int measures)
+{
+    size_t used = 0;
+
+    used += (size_t)snprintf(buf + used, size - used,
+                             "#TITLE:t;#MUSIC:m.ogg;#BPMS:0=120;%s\n",
+                             NOTES_FIELD);
+    for (int m = 0; m < measures; m++) {
+        if (m > 0) {
+            used += (size_t)snprintf(buf + used, size - used, ",\n");
+        }
+        used += (size_t)snprintf(buf + used, size - used, "FFFF");
+    }
+    snprintf(buf + used, size - used, ";");
+}
+
+static void test_fake_limit(void)
+{
+    static char text[65536];
+
+    build_dense_fake_chart(text, sizeof text, CHART_MAX_NOTES / 4);
+    CHECK(parse_str(text, &chart) == SIM_OK);
+    CHECK(chart.note_count == CHART_MAX_NOTES);
+    CHECK(chart.notes[CHART_MAX_NOTES - 1].kind == NOTE_KIND_FAKE);
+    CHECK(chart.notes[CHART_MAX_NOTES - 1].lane == 3);
+
+    build_dense_fake_chart(text, sizeof text, CHART_MAX_NOTES / 4 + 1);
+    CHECK(parse_str(text, &chart) == SIM_ERR_TOO_MANY_NOTES);
 }
 
 static void test_comments_crlf_and_final_line(void)
@@ -1044,6 +1330,16 @@ int main(void)
              test_roll_parser_superseding_and_order);
     run_test("roll_parser_unclosed_and_unmatched",
              test_roll_parser_unclosed_and_unmatched);
+    run_test("keysound_suffix_parsing", test_keysound_suffix_parsing);
+    run_test("keysound_suffix_malformed_and_columns",
+             test_keysound_suffix_malformed_and_columns);
+    run_test("keysound_tag_and_multichart_copy",
+             test_keysound_tag_and_multichart_copy);
+    run_test("keysound_tag_limit", test_keysound_tag_limit);
+    run_test("keysound_events_and_mapping", test_keysound_events_and_mapping);
+    run_test("keysound_event_limit", test_keysound_event_limit);
+    run_test("fake_parser", test_fake_parser);
+    run_test("fake_limit", test_fake_limit);
     run_test("comments_crlf_and_final_line",
              test_comments_crlf_and_final_line);
     run_test("lowercase_tags_and_unknown_tags",

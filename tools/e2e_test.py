@@ -36,9 +36,9 @@ FIXTURE_MEASURE = "1000\n0100\n0010\n0001"
 ALPHA_ROWS = ",\n".join([FIXTURE_MEASURE] * 4)
 BETA_ROWS = FIXTURE_MEASURE
 SUSTAIN_ROWS = (
-    "2000\n0000\n0000\n3000\n,\n"
-    + FIXTURE_MEASURE
-    + "\n,\n0400\n0000\n0000\n0300"
+    "2[0]00F\n0000\n0000\n3000\n,\n"
+    "1[0]K00\n0100\n0010\n0001\n,\n"
+    "0400\n0000\n0000\n0300"
 )
 ALPHA_CHARTS = (
     ("Beginner", 1, ALPHA_ROWS),
@@ -299,6 +299,11 @@ def prepare_sustained(scenario_dir):
         difficulty="Easy", meter=2, rows=SUSTAIN_ROWS
     )
     sm_text = SONG_TEMPLATE.format(name="Sustain", charts=charts)
+    sm_text = sm_text.replace(
+        "#MUSIC:audio.wav;\n",
+        "#MUSIC:audio.wav;\n#KEYSOUNDS:click.wav;\n",
+        1,
+    )
     return {
         "D2R/TEST.TXT": b"sustained\n",
         "D2R/SONGS/Test/Sustain/Sustain.sm": sm_text.encode("utf-8"),
