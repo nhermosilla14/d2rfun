@@ -59,7 +59,9 @@ files are written next to your songs.
 - Put each song in `D2R/SONGS/<pack>/<song>/`. The pack name is simply the folder name
   directly under `D2R/SONGS/`.
 - The song folder must contain a `.sm` file at its top level with at least one
-  `dance-single` chart. `.ssc`-only songs are not supported.
+  `dance-single` chart. `.ssc`-only songs are not supported. Charts may use taps (`1`),
+  holds (`2` head, `3` tail) and rolls (`4` head, `3` tail); other note symbols are not
+  supported and are skipped.
 - The audio file named by the `#MUSIC` tag must be in the same folder (subdirectories are
   not supported). Supported formats are MP3, OGG Vorbis, and PCM WAV (16-bit stereo,
   44.1 kHz or 48 kHz). Audio is decoded and resampled on the PS2 during play, so MP3 and
@@ -121,28 +123,59 @@ resume, restart or exit), and Select opens Settings.
 Arrows scroll toward the receptors at the top of the screen. Hit each arrow when it reaches
 its receptor:
 
-| Judgement | Timing window | Score |
-| --- | --- | --- |
-| Marvelous | within 22.5 ms | 1000 |
-| Perfect | within 45 ms | 700 |
-| Great | within 90 ms | 400 |
-| Good | within 135 ms | 0 |
-| Boo | within 180 ms | 0 |
-| Miss | later than 180 ms or not hit | 0 |
+| Judgement | Timing window | Point weight | Gauge |
+| --- | --- | --- | --- |
+| Marvelous | within 22.5 ms | 10 | +8 |
+| Perfect | within 45 ms | 9 | +8 |
+| Great | within 90 ms | 5 | +4 |
+| Good | within 135 ms | 0 | 0 |
+| Boo | within 180 ms | 0 | -40 |
+| Miss | later than 180 ms or not hit | 0 | -80 |
 
-Only Marvelous, Perfect and Great hits add score and build combo. Good, Boo and Miss break
-the combo (StepMania's default dance combo-maintain threshold is Great), and Good and Boo
-award no points, so mashing buttons across lanes cannot build combo or a high score.
-Receptors brighten while their lane is held or was just hit, and a judgement flash appears
-in the middle of the screen.
+Scoring follows StepMania's default dance rules. Notes that share a row (a chord) are
+scored once when the last note in the row is judged: any Miss on the row makes the row a
+Miss, otherwise the note with the largest signed timing offset decides the row judgement.
+Each song is normalised to a maximum of 100,000,000 points; the point weights above feed
+per-row and hold/roll-outcome scoring events, and the final Perfect-or-better event receives
+the remaining point bonus, so an all-Marvelous, all-Held chart totals exactly 100,000,000.
+Empty presses that hit no pending note are ignored and cost nothing.
 
-The bar in the HUD is a **dance gauge**, not a song timeline. It starts at 50%; Great or
-better hits raise it (more for better timing) up to 100%; Good leaves it unchanged; Boos
-and Misses drain it. The filled slots
-form a traffic-light gradient from red through yellow to green. If the gauge reaches zero,
-the song stops immediately and a **FAILED** screen shows your score. Otherwise, when the
-song ends, the results screen shows your score, max combo and counts for each judgement.
-Cross or Circle returns to the song list from either screen.
+Combo continues when a row is Great or better, adding every note in a chord to the combo,
+and resets when a row is Good, Boo or Miss. A separate full-combo flag starts true and is
+cleared when a row is judged Good, Boo or Miss (or a hold/roll is Let Go); the results
+screen shows FULL COMBO when it survives. Receptors brighten while their lane is held or
+was just hit, and a judgement flash appears in the middle of the screen.
+
+Holds (`2` head, `3` tail) look like a normal arrow with a silver/grey body and a tapered
+tail cap. Step on the head inside its normal timing window, then keep the lane held until
+the tail reaches the receptor. While held, hold life stays full; releasing drains it over
+0.25 s, and pressing the lane again before it runs out restores full life, so short foot
+adjustments recover. Releasing less than 0.25 s before the tail still finishes as Held. If
+life reaches 0 the hold is Let Go immediately: it costs 80 gauge (same as a Miss), clears
+FULL COMBO, leaves the combo counter unchanged, and uses its scoring event at zero weight.
+A Held tail adds +8 gauge and a Marvelous-weight scoring event, keeps combo and FULL
+COMBO, and adds no extra tap judgement count. A Missed hold head behaves as a normal tap
+Miss; its tail resolves as MISSED with no extra score or gauge change. Holds in different
+lanes are independent and freeze while paused, in Settings, or during the countdown.
+`HELD`, `LET GO` and `MISSED` feedback appears near the lane.
+
+Rolls (`4` head, `3` tail) use an amber/orange body with repeated darker chevron bands,
+clearly distinct from silver holds. A roll starts on its head press like a hold, but its
+life always drains over 0.5 s even while the lane is held; each fresh press of the lane
+while the roll is active restores full life. Repeated presses every 0.5 s or faster keep it
+alive, while holding the lane without re-pressing lets it Let Go. Roll body presses do not
+add combo or tap judgement counts. Roll Let Go, Held and Missed outcomes use the same
+scoring, gauge, full-combo and results rules as holds; `Held: held/total` counts holds and
+rolls together.
+
+The bar in the HUD is a **dance gauge**, not a song timeline. It starts at 50% (500 of
+1000) and uses the per-row gauge deltas in the table above, clamped to 0-100%. The filled
+slots form a traffic-light gradient from red through yellow to green. If the gauge reaches
+zero, the song stops immediately and a **FAILED** screen shows your score. Otherwise, when
+the song ends, the results screen shows your score, max combo, counts for each judgement,
+`Held: held/total` and FULL COMBO when earned. The HUD, results and failure screens show
+scores zero-padded to nine digits so 100,000,000 fits without clipping. Cross or Circle
+returns to the song list from either screen.
 
 Press Start during gameplay to open the pause menu:
 
@@ -150,9 +183,9 @@ Press Start during gameplay to open the pause menu:
 - **Restart** restarts the current chart and song from the beginning.
 - **Exit to menu** stops the song and returns to the song list.
 
-While paused, audio playback and the song clock are frozen. Up/Down selects an option,
-Cross or Start confirms, and Circle resumes. Use **Exit to menu** to stop the song and
-return to the song list; Select opens Settings instead.
+While paused, audio playback, the song clock and active hold/roll life are frozen. Up/Down
+selects an option, Cross or Start confirms, and Circle resumes. Use **Exit to menu** to
+stop the song and return to the song list; Select opens Settings instead.
 
 ## Troubleshooting
 

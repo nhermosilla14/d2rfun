@@ -126,15 +126,27 @@ make test
 then runs the Python unittest suite.
 
 - `tests/host/test_simfile.c` covers the simfile parser and beat-to-time mapping: metadata,
-  `#MUSIC` basename, offset sign, BPM segments, stops, row counts, chords, skipped symbols,
-  comments and CRLF, difficulty/meter headers, multi-chart parsing with copied metadata and
-  difficulty ordering, chart limits, error codes and fixed limits.
-- `tests/host/test_gameplay.c` covers gameplay rules: judgement windows, names and scores,
-  press handling (earliest-note priority, lane isolation, chords, ignored presses), miss
-  marking with `max_out` draining, combo/max combo (combo breaks on Good/Boo/Miss),
-  StepMania-style zero score for Good/Boo and mashing prevention, dance gauge
-  deltas/clamping/failure, the finish predicate, autoplay over a parsed fixture chart and a
-  constructed chart, and reset on `gameplay_init`.
+  `#MUSIC` basename, offset sign, BPM segments, stops, row counts, chords, sustained-note
+  parsing (`2`/`4` heads and `3` tails across rows/measures/BPM/stops, shared hold/roll
+  tails, lane open-head replacement, unmatched `3` and dropped unclosed heads, in-place
+  compaction order, `skipped_symbols`), comments and CRLF, difficulty/meter headers,
+  multi-chart parsing with copied metadata and difficulty ordering, chart limits, error
+  codes and fixed limits.
+- `tests/host/test_gameplay.c` covers gameplay rules: judgement windows, names,
+  StepMania point weights and gauge deltas, row grouping and chord resolution (largest
+  signed offset, Miss overrides), press handling (earliest-note priority, lane isolation,
+  chords, ignored presses), miss marking with `max_out` draining, ScoreKeeperNormal
+  scoring progression with the final point bonus and 100,000,000 all-Marvelous total, the
+  reusable score-event helper and empty-chart guard, combo/max combo (Great or better
+  continues and chords add every note; Good/Boo/Miss reset), full-combo invalidation,
+  dance gauge deltas/clamping/failure (seven misses from 500 still fail), hold head
+  activation, missed-hold pending/tail outcome, 0.25 s decay/repress/Let Go/Held-at-tail,
+  roll head activation, 0.5 s decay even while held, roll re-press sustain without tap
+  counts/combo, missed-roll pending/tail outcome, simultaneous hold+roll independence,
+  event-output capacity, Let Go failure stopping updates, sustained scoring units and
+  tail-grace finish deferral, autoplay with held lane masks and roll re-presses, the finish
+  predicate, autoplay over parsed and constructed tap charts, and reset on
+  `gameplay_init`.
 - `tests/host/test_wav.c` covers the WAV header validator: canonical headers with 44100 and
   48000 Hz sample rates, unknown chunks and odd-size padding, `fmt ` after `data`, prefix
   buffers where the data payload extends past the buffer, unsupported formats and
@@ -195,7 +207,7 @@ separate from the desktop. It needs `xvfb-run`/`Xvfb` and Mesa software GL. The 
 `D2R_E2E_RENDERER` environment variable appends a `[EmuCore/GS] Renderer` override to the
 per-scenario PCSX2 config.
 
-`make test-e2e` uses `.venv/bin/python` when it exists. By default it runs thirteen scenarios
+`make test-e2e` uses `.venv/bin/python` when it exists. By default it runs fourteen scenarios
 in order, each with its own FAT32 USB image and `D2R/TEST.TXT` pointing at a scenario in
 the game:
 
@@ -220,7 +232,7 @@ the game:
   enabled (it presses each note at its ideal time through the normal judgement path),
   confirms the default difficulty and asserts the event order: song list with
   `Alpha|Beta`, difficulty list `Beginner:1|Hard:8`, gameplay for `Alpha` at Beginner
-  (16 notes), results with `score=16000`, `max_combo=16`, `marvelous=16` and all other
+  (16 notes), results with `score=100000000`, `max_combo=16`, `marvelous=16` and all other
   judgement counts 0, and a final song list after Cross.
 - `countdown`: opens `Alpha` and asserts the pre-song countdown: `countdown=start`
   (remaining 3.0, audio time 0), `countdown=mid` (remaining ~2.6, audio still paused),
@@ -237,12 +249,18 @@ the game:
   returns to the song list.
 - `difficulty`: uses the same fixture songs, opens `Alpha`, checks the difficulty list
   `Beginner:1|Hard:8`, injects Back to return to the song list, reopens `Alpha`, selects
-  Hard, confirms and autoplays to results `score=4000`, `max_combo=4`, `marvelous=4`, then
-  returns to the song list.
+  Hard, confirms and autoplays to results `score=100000000`, `max_combo=4`,
+  `marvelous=4`, then returns to the song list.
 - `direct`: stages an unconverted original-style folder (`Alpha.sm` with
   `#MUSIC:audio.wav`) containing a 44.1 kHz sine WAV and verifies autoplay through gameplay
-  to results (`score=4000`, `max_combo=4`, `marvelous=4`) and back to the song list,
+  to results (`score=100000000`, `max_combo=4`, `marvelous=4`) and back to the song list,
   exercising streaming decode, resampling and prebuffering.
+- `sustained`: stages an unconverted `Sustain` folder with a 7 s WAV and an Easy chart
+  containing a hold (`2` at beat 0, `3` at beat 3), four tap rows, and a roll (`4` at beat
+  8, `3` at beat 11); autoplay reaches results and the test asserts the song list ->
+  difficulty -> gameplay -> results -> song list sequence with `score=100000000`,
+  `max_combo=6`, `marvelous=6`, all other tap counts 0, `holds=2`, `held=2`, `letgo=0`,
+  `missed=0` and `full_combo=1`.
 - `pause`: autoplays `Alpha`, waits for the song clock to pass 0.5 s (after the countdown),
   opens the pause menu with Start, verifies the song clock is frozen while paused, resumes and checks the clock advances, pauses again and selects
   Restart to check the clock resets near zero, then pauses again and selects Exit to return

@@ -40,12 +40,15 @@ void render_song_list(int count, int selected, const char *pack_title);
 void render_difficulty(const char *title, const Chart *charts, int count,
                        int selected);
 
-/* Gameplay: HUD background, title/score/dance gauge, receptors, scrolling
- * notes, combo, judgement flash, footer hints and an optional pre-song
- * countdown (countdown > 0 shows 3/2/1 and scrolls notes at -countdown). */
+/* Gameplay: HUD background, title/score/dance gauge, silver hold and amber
+ * chevroned roll bodies, receptors, scrolling notes, held/let-go/missed
+ * sustained feedback, combo, judgement flash, footer hints and an optional
+ * pre-song countdown (countdown > 0 shows 3/2/1 and scrolls notes at
+ * -countdown). hold_outcome/hold_flash may be NULL. */
 void render_gameplay(const char *title, const Chart *chart, const Gameplay *play,
                      float now, float countdown, uint32_t held,
-                     const float *lane_flash);
+                     const float *lane_flash, const uint8_t *hold_outcome,
+                     const float *hold_flash);
 
 /* Translucent pause overlay with RESUME / RESTART / EXIT options. */
 void render_pause_menu(int selected);
@@ -54,11 +57,13 @@ void render_pause_menu(int selected);
  * values; Up/Down selects, Left/Right changes the value. */
 void render_settings_menu(int selected);
 
-/* Results: plaque, song info, score, max combo and judgement counts. */
+/* Results: plaque, song info, 9-digit score, max combo, judgement counts,
+ * Held: n/total (holds and rolls) and FULL COMBO when the chart was played
+ * without a Good/Boo/Miss or Let Go. */
 void render_results(const char *title, const Chart *chart, const Gameplay *play);
 
 /* Failure screen shown when the dance gauge reaches zero: red plaque, song
- * info, score and footer hint. */
+ * info, 9-digit score and footer hint. */
 void render_failure(const char *title, const Chart *chart, const Gameplay *play);
 
 /* Centered message screen with a title plaque and wrapped detail text over the

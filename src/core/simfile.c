@@ -323,8 +323,21 @@ static const char *find_measure_end(const char *start, const char *end)
     return end;
 }
 
+static Note *append_note(Chart *out)
+{
+    if (out->note_count >= CHART_MAX_NOTES) {
+        return NULL;
+    }
+    Note *note = &out->notes[out->note_count++];
+    memset(note, 0, sizeof(*note));
+    note->state = NOTE_UNJUDGED;
+    note->kind = NOTE_KIND_TAP;
+    note->hold_state = HOLD_IDLE;
+    return note;
+}
+
 static SimError parse_measure(Chart *out, const char *begin, const char *end,
-                              int measure)
+                              int measure, int open_heads[SIM_LANES])
 {
     char row[4];
     int row_len = 0;
@@ -350,18 +363,38 @@ static SimError parse_measure(Chart *out, const char *begin, const char *end,
         float beat = measure_beat + (float)index * step;
         for (int col = 0; col < row_len; col++) {
             char sym = row[col];
+            Note *note;
+
             if (sym == '0') {
                 continue;
             }
             if (sym == '1') {
-                if (out->note_count >= CHART_MAX_NOTES) {
+                note = append_note(out);
+                if (note == NULL) {
                     return SIM_ERR_TOO_MANY_NOTES;
                 }
-                Note *note = &out->notes[out->note_count++];
                 /* Holds the beat until timing is complete. */
                 note->time = beat;
+                note->end_time = beat;
                 note->lane = (uint8_t)col;
-                note->state = NOTE_UNJUDGED;
+                note->kind = NOTE_KIND_TAP;
+            } else if (sym == '2' || sym == '4') {
+                note = append_note(out);
+                if (note == NULL) {
+                    return SIM_ERR_TOO_MANY_NOTES;
+                }
+                note->time = beat;
+                note->end_time = -1.0f;
+                note->lane = (uint8_t)col;
+                note->kind = sym == '2' ? NOTE_KIND_HOLD : NOTE_KIND_ROLL;
+                open_heads[col] = out->note_count - 1;
+            } else if (sym == '3') {
+                if (open_heads[col] >= 0) {
+                    out->notes[open_heads[col]].end_time = beat;
+                    open_heads[col] = -1;
+                } else {
+                    out->skipped_symbols++;
+                }
             } else {
                 out->skipped_symbols++;
             }
@@ -374,10 +407,16 @@ static SimError parse_measure(Chart *out, const char *begin, const char *end,
 static SimError parse_note_data(Chart *out, const char *begin, const char *end)
 {
     const char *measure_start = begin;
+    int open_heads[SIM_LANES];
     int measure = 0;
+
+    for (int lane = 0; lane < SIM_LANES; lane++) {
+        open_heads[lane] = -1;
+    }
     for (;;) {
         const char *measure_end = find_measure_end(measure_start, end);
-        SimError err = parse_measure(out, measure_start, measure_end, measure);
+        SimError err =
+            parse_measure(out, measure_start, measure_end, measure, open_heads);
         if (err != SIM_OK) {
             return err;
         }
@@ -387,6 +426,22 @@ static SimError parse_note_data(Chart *out, const char *begin, const char *end)
         measure_start = measure_end + 1;
         measure++;
     }
+
+    int kept = 0;
+    for (int i = 0; i < out->note_count; i++) {
+        Note *note = &out->notes[i];
+
+        if (note->kind != NOTE_KIND_TAP &&
+            (note->end_time < 0.0f || note->end_time <= note->time)) {
+            out->skipped_symbols++;
+            continue;
+        }
+        if (kept != i) {
+            out->notes[kept] = *note;
+        }
+        kept++;
+    }
+    out->note_count = kept;
     return SIM_OK;
 }
 
@@ -647,8 +702,10 @@ static SimError parse_song(const char *text, size_t len, Chart *out,
         Chart *chart = &out[index];
 
         for (int note = 0; note < chart->note_count; note++) {
-            chart->notes[note].time =
-                chart_beat_to_time(chart, chart->notes[note].time);
+            Note *entry = &chart->notes[note];
+
+            entry->time = chart_beat_to_time(chart, entry->time);
+            entry->end_time = chart_beat_to_time(chart, entry->end_time);
         }
     }
     sort_charts(out, count);

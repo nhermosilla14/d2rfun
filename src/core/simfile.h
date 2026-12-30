@@ -19,6 +19,23 @@
 /* A note that has not been judged yet. */
 #define NOTE_UNJUDGED 0
 
+/* Note kinds. */
+typedef enum {
+    NOTE_KIND_TAP = 0,
+    NOTE_KIND_HOLD,
+    NOTE_KIND_ROLL
+} NoteKind;
+
+/* Sustained-note lifecycle state. */
+typedef enum {
+    HOLD_IDLE = 0,
+    HOLD_ACTIVE,
+    HOLD_PENDING_MISS,
+    HOLD_HELD,
+    HOLD_LETGO,
+    HOLD_MISSED
+} HoldState;
+
 typedef struct {
     float beat;
     float bpm;
@@ -31,8 +48,13 @@ typedef struct {
 
 typedef struct {
     float time;
+    float end_time; /* Tail time for sustained notes; equals time for taps. */
+    float offset;   /* Signed judgement error (now - time); 0 when missed. */
+    float life;     /* 0..1 sustained-note life while active. */
     uint8_t lane;
     uint8_t state;
+    uint8_t kind;
+    uint8_t hold_state;
 } Note;
 
 typedef struct {
@@ -67,10 +89,10 @@ typedef enum {
  *
  * The input buffer does not need to be NUL terminated; the parser never reads
  * past text + len. On entry *out is cleared. On SIM_OK *out holds the metadata,
- * sorted timing events and tap notes of the first dance-single chart, with each
- * note's time already mapped from its beat. Notes are in ascending beat order.
- * The chart's difficulty label and integer meter are copied to difficulty and
- * meter when present in the #NOTES header.
+ * sorted timing events and tap/hold/roll notes of the first dance-single chart,
+ * with each note's time and end_time already mapped from its beat. Notes are in
+ * ascending beat order. The chart's difficulty label and integer meter are
+ * copied to difficulty and meter when present in the #NOTES header.
  *
  * On error *out may be partially filled and must not be used.
  *
@@ -83,7 +105,8 @@ typedef enum {
  *   #STOPS, a timing entry without '=', or a BPM <= 0.
  * - SIM_ERR_TOO_MANY_EVENTS: more than SIM_MAX_BPM_SEGMENTS distinct BPM
  *   entries or SIM_MAX_STOPS distinct stops.
- * - SIM_ERR_TOO_MANY_NOTES: more than CHART_MAX_NOTES tap notes.
+ * - SIM_ERR_TOO_MANY_NOTES: more than CHART_MAX_NOTES stored notes, counting
+ *   unresolved hold/roll placeholders while parsing.
  * - SIM_ERR_NO_MUSIC, SIM_ERR_NO_CHART, SIM_ERR_NO_BPM: checked after tag
  *   parsing, in that order; music must be non-empty, a dance-single block
  *   must exist and at least one BPM is required.
@@ -93,8 +116,13 @@ typedef enum {
  * #MUSIC is reduced to its basename after the last '/' or '\\'. #BPMS and
  * #STOPS are sorted ascending by beat; duplicate BPM beats keep the last
  * entry, same-beat stops are summed and stops with beat < 0 are ignored.
- * Unknown tags are ignored. A note row's '0' is empty and '1' is a tap; any
- * other symbol is skipped and counted in skipped_symbols. */
+ * Unknown tags are ignored. In a note row, '0' is empty, '1' is a tap, '2'
+ * opens a hold and '4' opens a roll in that lane, and '3' closes the newest
+ * open hold or roll in that lane. A '2' or '4' replacing an earlier open head
+ * leaves the earlier head unclosed. After all measures, unclosed or
+ * zero-length sustained notes are dropped and each dropped head counts in
+ * skipped_symbols; unmatched '3' symbols count there too. Any other symbol is
+ * skipped and counted in skipped_symbols. */
 SimError sim_parse(const char *text, size_t len, Chart *out);
 
 /* Parses every dance-single chart in text[0..len) into out[0..max_charts-1].

@@ -27,13 +27,19 @@ POLL_INTERVAL = 0.1
 STOP_TIMEOUT = 5.0
 DEFAULT_SCENARIOS = (
     "boot", "menu", "empty", "audio", "play", "countdown", "settings",
-    "failure", "difficulty", "direct", "pause", "library", "packs",
+    "failure", "difficulty", "direct", "sustained", "pause", "library",
+    "packs",
 )
 ALPHA_DURATION = 10.0
 BETA_DURATION = 4.0
 FIXTURE_MEASURE = "1000\n0100\n0010\n0001"
 ALPHA_ROWS = ",\n".join([FIXTURE_MEASURE] * 4)
 BETA_ROWS = FIXTURE_MEASURE
+SUSTAIN_ROWS = (
+    "2000\n0000\n0000\n3000\n,\n"
+    + FIXTURE_MEASURE
+    + "\n,\n0400\n0000\n0000\n0300"
+)
 ALPHA_CHARTS = (
     ("Beginner", 1, ALPHA_ROWS),
     ("Hard", 8, BETA_ROWS),
@@ -282,6 +288,24 @@ def prepare_direct_ogg(scenario_dir):
     return prepare_direct_song(scenario_dir, "ogg")
 
 
+def prepare_sustained(scenario_dir):
+    work = scenario_dir / "sustained_src"
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir(parents=True)
+    audio_path = work / "audio.wav"
+    write_sine_wav(audio_path, frequency=520.0, duration=7.0, rate=48000)
+    charts = CHART_TEMPLATE.format(
+        difficulty="Easy", meter=2, rows=SUSTAIN_ROWS
+    )
+    sm_text = SONG_TEMPLATE.format(name="Sustain", charts=charts)
+    return {
+        "D2R/TEST.TXT": b"sustained\n",
+        "D2R/SONGS/Test/Sustain/Sustain.sm": sm_text.encode("utf-8"),
+        "D2R/SONGS/Test/Sustain/audio.wav": audio_path.read_bytes(),
+    }
+
+
 def prepare_empty(_scenario_dir):
     return {"D2R/TEST.TXT": b"empty\n"}
 
@@ -523,7 +547,7 @@ def check_play(events, _lines):
         results = events[results_index]
         expected = {
             "song": "Alpha",
-            "score": "16000",
+            "score": "100000000",
             "max_combo": "16",
             "marvelous": "16",
             "perfect": "0",
@@ -828,7 +852,7 @@ def check_difficulty(events, _lines):
     results = events[4]
     expected = {
         "song": "Alpha",
-        "score": "4000",
+        "score": "100000000",
         "max_combo": "4",
         "marvelous": "4",
         "perfect": "0",
@@ -888,7 +912,7 @@ def check_direct(events, _lines):
     else:
         expected = {
             "song": "Alpha",
-            "score": "4000",
+            "score": "100000000",
             "max_combo": "4",
             "marvelous": "4",
             "perfect": "0",
@@ -906,6 +930,79 @@ def check_direct(events, _lines):
         failures.append(
             f"last event: expected screen=songlist, got {events[-1].get('screen')!r}"
         )
+    return failures
+
+
+def check_sustained(events, _lines):
+    failures = []
+    if len(events) != 5:
+        failures.append(f"expected 5 events, got {len(events)}")
+        return failures
+    expected_screens = [
+        "songlist", "difficulty", "gameplay", "results", "songlist",
+    ]
+    for index, expected in enumerate(expected_screens):
+        actual = events[index].get("screen")
+        if actual != expected:
+            failures.append(
+                f"event {index}: expected screen={expected}, got {actual!r}"
+            )
+
+    first = events[0]
+    if first.get("songs") != "1" or first.get("titles") != "Sustain":
+        failures.append(
+            "songlist event: expected songs=1 titles=Sustain, got "
+            f"songs={first.get('songs')!r} titles={first.get('titles')!r}"
+        )
+    difficulty = events[1]
+    if difficulty.get("song") != "Sustain":
+        failures.append(
+            f"difficulty event: expected song=Sustain, got "
+            f"{difficulty.get('song')!r}"
+        )
+    if difficulty.get("difficulties") != "Easy:2":
+        failures.append(
+            "difficulty event: expected difficulties=Easy:2, got "
+            f"{difficulty.get('difficulties')!r}"
+        )
+    gameplay = events[2]
+    if gameplay.get("song") != "Sustain":
+        failures.append(
+            f"gameplay event: expected song=Sustain, got "
+            f"{gameplay.get('song')!r}"
+        )
+    if gameplay.get("difficulty") != "Easy":
+        failures.append(
+            "gameplay event: expected difficulty=Easy, got "
+            f"{gameplay.get('difficulty')!r}"
+        )
+    if gameplay.get("meter") != "2":
+        failures.append(
+            f"gameplay event: expected meter=2, got {gameplay.get('meter')!r}"
+        )
+
+    results = events[3]
+    expected = {
+        "song": "Sustain",
+        "score": "100000000",
+        "max_combo": "6",
+        "marvelous": "6",
+        "perfect": "0",
+        "great": "0",
+        "good": "0",
+        "boo": "0",
+        "miss": "0",
+        "holds": "2",
+        "held": "2",
+        "letgo": "0",
+        "missed": "0",
+        "full_combo": "1",
+    }
+    for key, value in expected.items():
+        if results.get(key) != value:
+            failures.append(
+                f"results {key}: expected {value}, got {results.get(key)!r}"
+            )
     return failures
 
 
@@ -1023,6 +1120,7 @@ SCENARIOS = {
     "direct": {"prepare": prepare_direct, "check": check_direct},
     "direct_mp3": {"prepare": prepare_direct_mp3, "check": check_direct},
     "direct_ogg": {"prepare": prepare_direct_ogg, "check": check_direct},
+    "sustained": {"prepare": prepare_sustained, "check": check_sustained},
     "pause": {"prepare": prepare_pause, "check": check_pause},
     "library": {"prepare": prepare_library, "check": check_library},
     "packs": {"prepare": prepare_packs, "check": check_packs},
