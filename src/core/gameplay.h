@@ -19,6 +19,11 @@
 #define GAMEPLAY_SCORE_MAX 100000000
 #define GAMEPLAY_SCORE_Z 10000000
 
+/* Sustained-note life windows and maximum life. */
+#define GAMEPLAY_HOLD_WINDOW_SEC 0.25f
+#define GAMEPLAY_ROLL_WINDOW_SEC 0.50f
+#define HOLD_LIFE_MAX 1.0f
+
 typedef enum {
     JUDGE_MARVELOUS = 0,
     JUDGE_PERFECT,
@@ -41,9 +46,22 @@ typedef struct {
 
 extern const JudgementRule JUDGEMENT_RULES[JUDGE_COUNT];
 
+typedef enum {
+    HOLD_OUTCOME_NONE = 0,
+    HOLD_OUTCOME_HELD,
+    HOLD_OUTCOME_LETGO,
+    HOLD_OUTCOME_MISSED
+} HoldOutcome;
+
+typedef struct {
+    uint8_t lane;
+    uint8_t outcome;
+    float time;
+} HoldEvent;
+
 typedef struct {
     int score;
-    int scoring_units;          /* N rows/tap units expected */
+    int scoring_units;          /* N head rows plus sustained-note units */
     int scoring_events;         /* n events scored so far (0..scoring_units) */
     int point_bonus_remaining;  /* final-event bonus not awarded yet */
     int gauge;
@@ -54,6 +72,12 @@ typedef struct {
     int counts[JUDGE_COUNT];
     int notes_total;
     int notes_judged;
+    int sustained_total;
+    int sustained_held;
+    int sustained_letgo;
+    int sustained_missed;
+    float hold_clock;
+    int hold_clock_valid;
     int last_judgement; /* -1 until the first scored row */
     int last_judgement_combo;
     float last_judgement_time;
@@ -84,9 +108,10 @@ const char *judgement_name(int judgement);
 
 /* Resets the gameplay counters, sets the dance gauge to
  * GAMEPLAY_GAUGE_START, full_combo to 1, point_bonus_remaining to
- * GAMEPLAY_SCORE_MAX and scoring_units to the number of distinct note-time
- * rows in chart, and marks every note of chart as unjudged with offset 0.
- * chart may be NULL (empty session). */
+ * GAMEPLAY_SCORE_MAX, clears sustained counters/clock and sets scoring_units
+ * to distinct head rows plus each non-tap note. Every note of chart is marked
+ * unjudged with offset 0, life 0 and hold_state HOLD_IDLE. chart may be NULL
+ * (empty session). */
 void gameplay_init(Gameplay *g, Chart *chart);
 
 /* Applies the next StepMania ScoreKeeperNormal scoring event for the current
@@ -103,7 +128,8 @@ int gameplay_score_event(Gameplay *g, int weight, int eligible);
  * -1 is returned and no state changes. Otherwise the note gets the judgement
  * for |now - note.time|, stores its signed offset (now - note.time), advances
  * the per-note counts and notes_judged, and the per-note judgement index is
- * returned. Other lanes are untouched.
+ * returned. A non-Miss press on a sustained head sets it HOLD_ACTIVE with
+ * life HOLD_LIFE_MAX. Other lanes are untouched.
  *
  * Notes with exactly equal time form a row. When the last unresolved note on
  * that row is judged, the row is scored once with StepMania's
@@ -127,6 +153,25 @@ int gameplay_press(Gameplay *g, Chart *chart, int lane, float now);
 int gameplay_advance(Gameplay *g, Chart *chart, float now, JudgementEvent *out,
                      int max_out);
 
+/* Updates sustained-note life and outcomes at song time now. held_lanes has
+ * bit l set when lane l is held. The first call after gameplay_init records
+ * the clock without decaying; later calls integrate dt = now - hold_clock
+ * (clamped at 0) and update the clock. Active holds stay at life 1 while held
+ * or decay by dt / GAMEPLAY_HOLD_WINDOW_SEC while released; reaching life 0
+ * resolves Let Go (gauge Miss delta, weight-0 ineligible score event, full
+ * combo cleared) and stops on gauge failure. Active holds reaching their tail
+ * with life > 0 resolve Held (gauge Marvelous delta, weight-10 eligible score
+ * event). Pending-miss heads reaching their tail resolve Missed with no score
+ * or gauge change. Terminal notes are untouched. Up to max_out events are
+ * written to out when it is non-NULL; outcomes still resolve with no output.
+ * Returns the number of events written, or 0 on invalid/failed input. */
+int gameplay_update_holds(Gameplay *g, Chart *chart, float now,
+                          uint8_t held_lanes, HoldEvent *out, int max_out);
+
+/* Whether every sustained note in chart reached a terminal outcome (Held,
+ * Let Go or Missed), true when there are none or chart is NULL. */
+int gameplay_holds_resolved(const Gameplay *g, const Chart *chart);
+
 /* Whether the dance gauge reached zero, ending the session early. */
 int gameplay_failed(const Gameplay *g);
 
@@ -134,16 +179,19 @@ int gameplay_failed(const Gameplay *g);
  * chart). */
 int gameplay_all_judged(const Gameplay *g);
 
-/* Updates and returns g->finished. It becomes 1 once all notes are judged and
- * either audio_finished is non-zero or now >= last note time +
- * GAMEPLAY_END_GRACE_SEC (0.0f for a chart with no notes), and stays 1 until
- * gameplay_init. */
+/* Updates and returns g->finished. It becomes 1 once all notes are judged,
+ * every sustained note is resolved, and either audio_finished is non-zero or
+ * now >= the latest note head/tail time + GAMEPLAY_END_GRACE_SEC (0.0f for a
+ * chart with no notes), and stays 1 until gameplay_init. */
 int gameplay_check_finished(Gameplay *g, const Chart *chart, float now,
                             int audio_finished);
 
-/* Autoplay helper: for every unjudged note in chart order whose time is
- * <= now, presses its lane at the ideal note.time, so the normal press path
- * judges it Marvelous. Returns the number of lanes pressed. */
-int gameplay_autoplay(Gameplay *g, Chart *chart, float now);
+/* Autoplay helper: for every unjudged head in chart order whose time is <=
+ * now, presses its lane at the ideal note.time through the normal press path.
+ * When held_lanes_out is non-NULL it is initialised to 0 and then gets a bit
+ * set for every active hold lane so callers keep those holds alive. Returns
+ * the number of presses performed. */
+int gameplay_autoplay(Gameplay *g, Chart *chart, float now,
+                      uint8_t *held_lanes_out);
 
 #endif

@@ -179,6 +179,15 @@ static int apply_note_judgement(Gameplay *g, Chart *chart, int index,
 
     note->state = (uint8_t)(judgement + 1);
     note->offset = offset;
+    if (note->kind != NOTE_KIND_TAP) {
+        if (judgement == JUDGE_MISS) {
+            note->hold_state = HOLD_PENDING_MISS;
+            note->life = 0.0f;
+        } else {
+            note->hold_state = HOLD_ACTIVE;
+            note->life = HOLD_LIFE_MAX;
+        }
+    }
     g->counts[judgement]++;
     g->notes_judged++;
     resolve_row(g, chart, row_time, now);
@@ -195,16 +204,25 @@ void gameplay_init(Gameplay *g, Chart *chart)
     g->gauge = GAMEPLAY_GAUGE_START;
     g->full_combo = 1;
     g->point_bonus_remaining = GAMEPLAY_SCORE_MAX;
+    g->hold_clock = 0.0f;
+    g->hold_clock_valid = 0;
     if (chart == NULL) {
         return;
     }
     int count = chart_note_count(chart);
     for (int i = 0; i < count; i++) {
-        chart->notes[i].state = NOTE_UNJUDGED;
-        chart->notes[i].offset = 0.0f;
+        Note *note = &chart->notes[i];
+
+        note->state = NOTE_UNJUDGED;
+        note->offset = 0.0f;
+        note->life = 0.0f;
+        note->hold_state = HOLD_IDLE;
+        if (note->kind != NOTE_KIND_TAP) {
+            g->sustained_total++;
+        }
     }
     g->notes_total = count;
-    g->scoring_units = count_scoring_units(chart);
+    g->scoring_units = count_scoring_units(chart) + g->sustained_total;
 }
 
 int gameplay_press(Gameplay *g, Chart *chart, int lane, float now)
@@ -239,6 +257,9 @@ int gameplay_press(Gameplay *g, Chart *chart, int lane, float now)
     }
     float offset = now - note->time;
     int judgement = judgement_for_error(offset);
+    if (judgement == JUDGE_MISS) {
+        judgement = JUDGE_BOO;
+    }
     return apply_note_judgement(g, chart, best, judgement, offset, now);
 }
 
@@ -286,6 +307,126 @@ int gameplay_advance(Gameplay *g, Chart *chart, float now, JudgementEvent *out,
     return written;
 }
 
+static void append_hold_event(HoldEvent *out, int max_out, int *written,
+                              uint8_t lane, uint8_t outcome, float now)
+{
+    if (out == NULL || *written >= max_out) {
+        return;
+    }
+    out[*written].lane = lane;
+    out[*written].outcome = outcome;
+    out[*written].time = now;
+    (*written)++;
+}
+
+int gameplay_update_holds(Gameplay *g, Chart *chart, float now,
+                          uint8_t held_lanes, HoldEvent *out, int max_out)
+{
+    if (g == NULL || chart == NULL || g->failed) {
+        return 0;
+    }
+    float dt = 0.0f;
+
+    if (!g->hold_clock_valid) {
+        g->hold_clock = now;
+        g->hold_clock_valid = 1;
+    } else {
+        dt = now - g->hold_clock;
+        if (dt < 0.0f) {
+            dt = 0.0f;
+        }
+        g->hold_clock = now;
+    }
+
+    int count = chart_note_count(chart);
+    int written = 0;
+    for (int i = 0; i < count; i++) {
+        Note *note = &chart->notes[i];
+        uint8_t lane_bit;
+
+        if (note->kind != NOTE_KIND_HOLD) {
+            continue;
+        }
+        if (note->hold_state == HOLD_PENDING_MISS) {
+            if (now >= note->end_time) {
+                note->hold_state = HOLD_MISSED;
+                g->sustained_missed++;
+                append_hold_event(out, max_out, &written, note->lane,
+                                  HOLD_OUTCOME_MISSED, now);
+            }
+            continue;
+        }
+        if (note->hold_state != HOLD_ACTIVE) {
+            continue;
+        }
+        lane_bit = note->lane < SIM_LANES
+                       ? (uint8_t)(1u << note->lane)
+                       : (uint8_t)0;
+        if (lane_bit != 0 && (held_lanes & lane_bit) != 0) {
+            note->life = HOLD_LIFE_MAX;
+        } else {
+            note->life -= dt / GAMEPLAY_HOLD_WINDOW_SEC;
+            if (note->life < 0.0f) {
+                note->life = 0.0f;
+            }
+        }
+        if (note->life <= 0.0f) {
+            note->life = 0.0f;
+            note->hold_state = HOLD_LETGO;
+            g->sustained_letgo++;
+            g->full_combo = 0;
+            g->gauge += JUDGEMENT_RULES[JUDGE_MISS].gauge_delta;
+            if (g->gauge <= 0) {
+                g->gauge = 0;
+                g->failed = 1;
+                g->finished = 1;
+            }
+            gameplay_score_event(g, 0, 0);
+            append_hold_event(out, max_out, &written, note->lane,
+                              HOLD_OUTCOME_LETGO, now);
+            if (g->failed) {
+                break;
+            }
+        } else if (now >= note->end_time) {
+            note->hold_state = HOLD_HELD;
+            g->sustained_held++;
+            g->gauge += JUDGEMENT_RULES[JUDGE_MARVELOUS].gauge_delta;
+            if (g->gauge > GAMEPLAY_GAUGE_MAX) {
+                g->gauge = GAMEPLAY_GAUGE_MAX;
+            }
+            gameplay_score_event(g, JUDGEMENT_RULES[JUDGE_MARVELOUS].weight,
+                                 1);
+            append_hold_event(out, max_out, &written, note->lane,
+                              HOLD_OUTCOME_HELD, now);
+        }
+    }
+    return written;
+}
+
+int gameplay_holds_resolved(const Gameplay *g, const Chart *chart)
+{
+    if (g == NULL) {
+        return 0;
+    }
+    if (chart == NULL) {
+        return 1;
+    }
+    int count = chart_note_count(chart);
+    for (int i = 0; i < count; i++) {
+        const Note *note = &chart->notes[i];
+
+        if (note->kind == NOTE_KIND_TAP) {
+            continue;
+        }
+        if (note->hold_state != HOLD_HELD &&
+            note->hold_state != HOLD_LETGO &&
+            note->hold_state != HOLD_MISSED) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 int gameplay_failed(const Gameplay *g)
 {
     return g != NULL && g->failed;
@@ -305,17 +446,29 @@ int gameplay_check_finished(Gameplay *g, const Chart *chart, float now,
     if (g->finished) {
         return 1;
     }
-    if (!gameplay_all_judged(g)) {
+    if (!gameplay_all_judged(g) || !gameplay_holds_resolved(g, chart)) {
         return 0;
     }
     float last_note_time = 0.0f;
     if (chart != NULL) {
         int count = chart_note_count(chart);
         if (count > 0) {
-            last_note_time = chart->notes[0].time;
+            const Note *first = &chart->notes[0];
+
+            last_note_time = first->time;
+            if (first->kind != NOTE_KIND_TAP &&
+                first->end_time > last_note_time) {
+                last_note_time = first->end_time;
+            }
             for (int i = 1; i < count; i++) {
-                if (chart->notes[i].time > last_note_time) {
-                    last_note_time = chart->notes[i].time;
+                const Note *note = &chart->notes[i];
+
+                if (note->time > last_note_time) {
+                    last_note_time = note->time;
+                }
+                if (note->kind != NOTE_KIND_TAP &&
+                    note->end_time > last_note_time) {
+                    last_note_time = note->end_time;
                 }
             }
         }
@@ -326,9 +479,13 @@ int gameplay_check_finished(Gameplay *g, const Chart *chart, float now,
     return g->finished;
 }
 
-int gameplay_autoplay(Gameplay *g, Chart *chart, float now)
+int gameplay_autoplay(Gameplay *g, Chart *chart, float now,
+                      uint8_t *held_lanes_out)
 {
-    if (g == NULL || chart == NULL) {
+    if (held_lanes_out != NULL) {
+        *held_lanes_out = 0;
+    }
+    if (g == NULL || chart == NULL || g->failed) {
         return 0;
     }
     int count = chart_note_count(chart);
@@ -343,6 +500,17 @@ int gameplay_autoplay(Gameplay *g, Chart *chart, float now)
         }
         if (gameplay_press(g, chart, (int)note->lane, note->time) >= 0) {
             pressed++;
+        }
+    }
+    if (held_lanes_out != NULL) {
+        for (int i = 0; i < count; i++) {
+            const Note *note = &chart->notes[i];
+
+            if (note->kind == NOTE_KIND_HOLD &&
+                note->hold_state == HOLD_ACTIVE &&
+                note->lane < SIM_LANES) {
+                *held_lanes_out |= (uint8_t)(1u << note->lane);
+            }
         }
     }
     return pressed;

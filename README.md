@@ -59,7 +59,9 @@ files are written next to your songs.
 - Put each song in `D2R/SONGS/<pack>/<song>/`. The pack name is simply the folder name
   directly under `D2R/SONGS/`.
 - The song folder must contain a `.sm` file at its top level with at least one
-  `dance-single` chart. `.ssc`-only songs are not supported.
+  `dance-single` chart. `.ssc`-only songs are not supported. Charts may use taps (`1`)
+  and holds (`2` head, `3` tail); rolls (`4`) and other note symbols are not supported yet
+  and are skipped.
 - The audio file named by the `#MUSIC` tag must be in the same folder (subdirectories are
   not supported). Supported formats are MP3, OGG Vorbis, and PCM WAV (16-bit stereo,
   44.1 kHz or 48 kHz). Audio is decoded and resampled on the PS2 during play, so MP3 and
@@ -134,24 +136,37 @@ Scoring follows StepMania's default dance rules. Notes that share a row (a chord
 scored once when the last note in the row is judged: any Miss on the row makes the row a
 Miss, otherwise the note with the largest signed timing offset decides the row judgement.
 Each song is normalised to a maximum of 100,000,000 points; the point weights above feed
-per-row scoring events, and the final Perfect-or-better event receives the remaining point
-bonus, so an all-Marvelous chart totals exactly 100,000,000. Empty presses that hit no
-pending note are ignored and cost nothing.
+per-row and hold-outcome scoring events, and the final Perfect-or-better event receives the
+remaining point bonus, so an all-Marvelous, all-Held chart totals exactly 100,000,000.
+Empty presses that hit no pending note are ignored and cost nothing.
 
 Combo continues when a row is Great or better, adding every note in a chord to the combo,
 and resets when a row is Good, Boo or Miss. A separate full-combo flag starts true and is
-cleared when a row is judged Good, Boo or Miss; the results screen shows FULL COMBO when it
-survives. Receptors brighten while their lane is held or was just hit, and a judgement
-flash appears in the middle of the screen.
+cleared when a row is judged Good, Boo or Miss (or a hold is Let Go); the results screen
+shows FULL COMBO when it survives. Receptors brighten while their lane is held or was just
+hit, and a judgement flash appears in the middle of the screen.
+
+Holds (`2` head, `3` tail) look like a normal arrow with a silver/grey body and a tapered
+tail cap. Step on the head inside its normal timing window, then keep the lane held until
+the tail reaches the receptor. While held, hold life stays full; releasing drains it over
+0.25 s, and pressing the lane again before it runs out restores full life, so short foot
+adjustments recover. Releasing less than 0.25 s before the tail still finishes as Held. If
+life reaches 0 the hold is Let Go immediately: it costs 80 gauge (same as a Miss), clears
+FULL COMBO, leaves the combo counter unchanged, and uses its scoring event at zero weight.
+A Held tail adds +8 gauge and a Marvelous-weight scoring event, keeps combo and FULL
+COMBO, and adds no extra tap judgement count. A Missed hold head behaves as a normal tap
+Miss; its tail resolves as MISSED with no extra score or gauge change. Holds in different
+lanes are independent and freeze while paused, in Settings, or during the countdown.
+`HELD`, `LET GO` and `MISSED` feedback appears near the lane.
 
 The bar in the HUD is a **dance gauge**, not a song timeline. It starts at 50% (500 of
 1000) and uses the per-row gauge deltas in the table above, clamped to 0-100%. The filled
 slots form a traffic-light gradient from red through yellow to green. If the gauge reaches
 zero, the song stops immediately and a **FAILED** screen shows your score. Otherwise, when
-the song ends, the results screen shows your score, max combo, counts for each judgement
-and FULL COMBO when earned. The HUD, results and failure screens show scores zero-padded
-to nine digits so 100,000,000 fits without clipping. Cross or Circle returns to the song
-list from either screen.
+the song ends, the results screen shows your score, max combo, counts for each judgement,
+`Held: held/total` and FULL COMBO when earned. The HUD, results and failure screens show
+scores zero-padded to nine digits so 100,000,000 fits without clipping. Cross or Circle
+returns to the song list from either screen.
 
 Press Start during gameplay to open the pause menu:
 
@@ -159,9 +174,9 @@ Press Start during gameplay to open the pause menu:
 - **Restart** restarts the current chart and song from the beginning.
 - **Exit to menu** stops the song and returns to the song list.
 
-While paused, audio playback and the song clock are frozen. Up/Down selects an option,
-Cross or Start confirms, and Circle resumes. Use **Exit to menu** to stop the song and
-return to the song list; Select opens Settings instead.
+While paused, audio playback, the song clock and active hold life are frozen. Up/Down
+selects an option, Cross or Start confirms, and Circle resumes. Use **Exit to menu** to
+stop the song and return to the song list; Select opens Settings instead.
 
 ## Troubleshooting
 

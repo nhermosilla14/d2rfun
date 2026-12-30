@@ -126,9 +126,11 @@ make test
 then runs the Python unittest suite.
 
 - `tests/host/test_simfile.c` covers the simfile parser and beat-to-time mapping: metadata,
-  `#MUSIC` basename, offset sign, BPM segments, stops, row counts, chords, skipped symbols,
-  comments and CRLF, difficulty/meter headers, multi-chart parsing with copied metadata and
-  difficulty ordering, chart limits, error codes and fixed limits.
+  `#MUSIC` basename, offset sign, BPM segments, stops, row counts, chords, hold parsing
+  (`2`/`3` pairs across rows/measures/BPM/stops, lane open-head replacement, unmatched `3`
+  and dropped unclosed heads, in-place compaction order, `skipped_symbols`, `4` still
+  skipped), comments and CRLF, difficulty/meter headers, multi-chart parsing with copied
+  metadata and difficulty ordering, chart limits, error codes and fixed limits.
 - `tests/host/test_gameplay.c` covers gameplay rules: judgement windows, names,
   StepMania point weights and gauge deltas, row grouping and chord resolution (largest
   signed offset, Miss overrides), press handling (earliest-note priority, lane isolation,
@@ -136,8 +138,11 @@ then runs the Python unittest suite.
   scoring progression with the final point bonus and 100,000,000 all-Marvelous total, the
   reusable score-event helper and empty-chart guard, combo/max combo (Great or better
   continues and chords add every note; Good/Boo/Miss reset), full-combo invalidation,
-  dance gauge deltas/clamping/failure (seven misses from 500 still fail), the finish
-  predicate, autoplay over a parsed fixture chart and a constructed chart, and reset on
+  dance gauge deltas/clamping/failure (seven misses from 500 still fail), hold head
+  activation, missed-hold pending/tail outcome, 0.25 s decay/repress/Let Go/Held-at-tail,
+  simultaneous holds and event-output capacity, hold Let Go failure stopping updates,
+  sustained scoring units and tail-grace finish deferral, autoplay with held lane masks,
+  the finish predicate, autoplay over parsed and constructed tap charts, and reset on
   `gameplay_init`.
 - `tests/host/test_wav.c` covers the WAV header validator: canonical headers with 44100 and
   48000 Hz sample rates, unknown chunks and odd-size padding, `fmt ` after `data`, prefix
@@ -199,7 +204,7 @@ separate from the desktop. It needs `xvfb-run`/`Xvfb` and Mesa software GL. The 
 `D2R_E2E_RENDERER` environment variable appends a `[EmuCore/GS] Renderer` override to the
 per-scenario PCSX2 config.
 
-`make test-e2e` uses `.venv/bin/python` when it exists. By default it runs thirteen scenarios
+`make test-e2e` uses `.venv/bin/python` when it exists. By default it runs fourteen scenarios
 in order, each with its own FAT32 USB image and `D2R/TEST.TXT` pointing at a scenario in
 the game:
 
@@ -247,6 +252,11 @@ the game:
   `#MUSIC:audio.wav`) containing a 44.1 kHz sine WAV and verifies autoplay through gameplay
   to results (`score=100000000`, `max_combo=4`, `marvelous=4`) and back to the song list,
   exercising streaming decode, resampling and prebuffering.
+- `sustained`: stages an unconverted `Sustain` folder with a 5 s WAV and an Easy chart
+  containing a hold (`2` at beat 0, `3` at beat 3) plus four tap rows; autoplay reaches
+  results and the test asserts the song list -> difficulty -> gameplay -> results ->
+  song list sequence with `score=100000000`, `max_combo=5`, `marvelous=5`, all other tap
+  counts 0, `holds=1`, `held=1`, `letgo=0`, `missed=0` and `full_combo=1`.
 - `pause`: autoplays `Alpha`, waits for the song clock to pass 0.5 s (after the countdown),
   opens the pause menu with Start, verifies the song clock is frozen while paused, resumes and checks the clock advances, pauses again and selects
   Restart to check the clock resets near zero, then pauses again and selects Exit to return

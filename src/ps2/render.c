@@ -32,6 +32,10 @@
 #define COLOR_GAUGE_GREEN RENDER_RGB(45, 240, 65)
 #define COLOR_RECEPTOR_DIM RENDER_RGB(115, 120, 160)
 
+#define HOLD_BODY_FILL RENDER_RGB(196, 198, 206)
+#define HOLD_BODY_HIGHLIGHT RENDER_RGB(232, 234, 240)
+#define HOLD_BODY_EDGE RENDER_RGB(120, 124, 136)
+
 #define JUDGE_MARVELOUS_COLOR RENDER_RGB(255, 214, 40)
 #define JUDGE_PERFECT_COLOR RENDER_RGB(120, 242, 255)
 #define JUDGE_GREAT_COLOR RENDER_RGB(110, 255, 90)
@@ -79,13 +83,20 @@
 #define SCROLL_SPEED 300.0f
 #define RECEPTOR_FLASH_SEC 0.15f
 #define JUDGEMENT_FLASH_SEC 0.4f
+#define HOLD_JUDGEMENT_FLASH_SEC 0.5f
 #define JUDGEMENT_Y 143
 #define COMBO_Y 188
+
+#define HOLD_BODY_WIDTH 40.0f
+#define HOLD_BODY_EDGE_WIDTH 3.0f
+#define HOLD_BODY_HIGHLIGHT_WIDTH 5.0f
+#define HOLD_CAP_HEIGHT 10.0f
 
 #define RESULTS_SCORE_Y 194
 #define RESULTS_COMBO_Y 256
 #define RESULTS_LINES_Y 274
 #define RESULTS_LINE_STEP 16
+#define RESULTS_HELD_Y 370
 #define RESULTS_FULL_COMBO_Y 388
 
 /* Dance gauge slots measured from the HUD background. */
@@ -669,6 +680,146 @@ static u32 mix_color(u32 from, u32 to, int amount)
                       fb + (tb - fb) * amount / 256);
 }
 
+static u32 scale_color(u32 color, int scale)
+{
+    int r;
+    int g;
+    int b;
+
+    if (scale < 0) {
+        scale = 0;
+    }
+    if (scale > 256) {
+        scale = 256;
+    }
+    r = (int)(color & 0xFF) * scale / 256;
+    g = (int)((color >> 8) & 0xFF) * scale / 256;
+    b = (int)((color >> 16) & 0xFF) * scale / 256;
+    return RENDER_RGB(r, g, b);
+}
+
+static u32 hold_life_color(u32 color, float life)
+{
+    int scale;
+
+    if (life <= 0.0f) {
+        return scale_color(color, 64);
+    }
+    if (life >= 1.0f) {
+        return scale_color(color, 256);
+    }
+    scale = 64 + (int)(life * 192.0f + 0.5f);
+    return scale_color(color, scale);
+}
+
+static void draw_solid_clipped(float x1, float y1, float x2, float y2,
+                               float clip_top, float clip_bottom, u32 color)
+{
+    if (x2 <= x1) {
+        return;
+    }
+    if (y1 < clip_top) {
+        y1 = clip_top;
+    }
+    if (y2 > clip_bottom) {
+        y2 = clip_bottom;
+    }
+    if (y2 <= y1) {
+        return;
+    }
+    draw_solid(x1, y1, x2, y2, color);
+}
+
+static void draw_hold_body(float center_x, float top, float bottom,
+                           float brightness)
+{
+    static const float cap_widths[3] = { 34.0f, 24.0f, 14.0f };
+    u32 edge = hold_life_color(HOLD_BODY_EDGE, brightness);
+    u32 fill = hold_life_color(HOLD_BODY_FILL, brightness);
+    u32 highlight = hold_life_color(HOLD_BODY_HIGHLIGHT, brightness);
+    float left = center_x - HOLD_BODY_WIDTH * 0.5f;
+    float right = center_x + HOLD_BODY_WIDTH * 0.5f;
+    float cap_height;
+    float body_bottom;
+
+    if (bottom <= top) {
+        return;
+    }
+    cap_height = HOLD_CAP_HEIGHT;
+    if (cap_height > bottom - top) {
+        cap_height = bottom - top;
+    }
+    body_bottom = bottom - cap_height;
+    if (body_bottom > top) {
+        draw_solid_clipped(left, top, right, body_bottom, (float)PLAYFIELD_TOP,
+                           (float)PLAYFIELD_BOTTOM, edge);
+        draw_solid_clipped(left + HOLD_BODY_EDGE_WIDTH, top,
+                           right - HOLD_BODY_EDGE_WIDTH, body_bottom,
+                           (float)PLAYFIELD_TOP, (float)PLAYFIELD_BOTTOM, fill);
+        draw_solid_clipped(left + HOLD_BODY_EDGE_WIDTH +
+                               HOLD_BODY_HIGHLIGHT_WIDTH,
+                           top,
+                           left + HOLD_BODY_EDGE_WIDTH +
+                               HOLD_BODY_HIGHLIGHT_WIDTH * 2.0f,
+                           body_bottom, (float)PLAYFIELD_TOP,
+                           (float)PLAYFIELD_BOTTOM, highlight);
+    }
+    for (int i = 0; i < 3; i++) {
+        float y0 = bottom - cap_height +
+                   cap_height * (float)i / 3.0f;
+        float y1 = bottom - cap_height +
+                   cap_height * (float)(i + 1) / 3.0f;
+        float half = cap_widths[i] * 0.5f;
+
+        draw_solid_clipped(center_x - half, y0, center_x + half, y1,
+                           (float)PLAYFIELD_TOP, (float)PLAYFIELD_BOTTOM, edge);
+        draw_solid_clipped(center_x - half + HOLD_BODY_EDGE_WIDTH, y0,
+                           center_x + half - HOLD_BODY_EDGE_WIDTH, y1,
+                           (float)PLAYFIELD_TOP, (float)PLAYFIELD_BOTTOM, fill);
+    }
+}
+
+static void draw_hold_labels(const uint8_t *hold_outcome,
+                             const float *hold_flash, float now)
+{
+    int lane;
+
+    if (!hold_outcome || !hold_flash) {
+        return;
+    }
+    for (lane = 0; lane < SIM_LANES; lane++) {
+        const char *label = NULL;
+        u32 color = COLOR_WHITE;
+        int x;
+
+        if (!(now - hold_flash[lane] <= HOLD_JUDGEMENT_FLASH_SEC)) {
+            continue;
+        }
+        switch (hold_outcome[lane]) {
+        case HOLD_OUTCOME_HELD:
+            label = "HELD";
+            color = RENDER_RGB(90, 255, 170);
+            break;
+        case HOLD_OUTCOME_LETGO:
+            label = "LET GO";
+            color = RENDER_RGB(255, 190, 60);
+            break;
+        case HOLD_OUTCOME_MISSED:
+            label = "MISSED";
+            color = JUDGE_MISS_COLOR;
+            break;
+        default:
+            break;
+        }
+        if (!label) {
+            continue;
+        }
+        x = LANE_FIRST_X + ARROW_INSET + lane * LANE_WIDTH + ARROW_SIZE / 2;
+        draw_text_outline(x, RECEPTOR_Y + ARROW_SIZE + 8, 15, color,
+                          FONT_ALIGN_CENTER, label);
+    }
+}
+
 static u32 gauge_color(float position)
 {
     if (position < 0.0f) {
@@ -714,13 +865,15 @@ static void draw_gauge(float gauge)
 
 void render_gameplay(const char *title, const Chart *chart, const Gameplay *play,
                      float now, float countdown, uint32_t held,
-                     const float *lane_flash)
+                     const float *lane_flash, const uint8_t *hold_outcome,
+                     const float *hold_flash)
 {
     char title_buf[64];
     char score_buf[24];
     char combo_buf[24];
     char countdown_buf[16];
     float timeline = countdown > 0.0f ? -countdown : now;
+    float receptor_center_y = (float)RECEPTOR_Y + (float)ARROW_SIZE * 0.5f;
     int lane;
     int index;
 
@@ -741,6 +894,46 @@ void render_gameplay(const char *title, const Chart *chart, const Gameplay *play
                       score_buf);
     draw_text_outline(RENDER_WIDTH - 12 - font_text_width(score_buf, 27) - 12,
                       7, 21, COLOR_WHITE, FONT_ALIGN_RIGHT, "SCORE");
+
+    /* Sustained bodies stay behind the note heads and receptors. */
+    if (chart) {
+        for (index = 0; index < chart->note_count; index++) {
+            const Note *note = &chart->notes[index];
+            float center_x;
+            float head_y;
+            float tail_y;
+            float brightness;
+
+            if (note->kind == NOTE_KIND_TAP || note->lane >= SIM_LANES) {
+                continue;
+            }
+            center_x = (float)LANE_FIRST_X + ARROW_INSET +
+                       (float)note->lane * LANE_WIDTH +
+                       (float)ARROW_SIZE * 0.5f;
+            head_y = receptor_center_y +
+                     (note->time - timeline) * SCROLL_SPEED;
+            tail_y = receptor_center_y +
+                     (note->end_time - timeline) * SCROLL_SPEED;
+            switch (note->hold_state) {
+            case HOLD_IDLE:
+                draw_hold_body(center_x, head_y, tail_y, 1.0f);
+                break;
+            case HOLD_ACTIVE:
+                draw_hold_body(center_x, receptor_center_y, tail_y,
+                               note->life);
+                break;
+            case HOLD_PENDING_MISS:
+            case HOLD_LETGO:
+            case HOLD_MISSED:
+                brightness = note->life;
+                draw_hold_body(center_x, head_y, tail_y, brightness);
+                break;
+            case HOLD_HELD:
+            default:
+                break;
+            }
+        }
+    }
 
     /* Receptors. */
     for (lane = 0; lane < SIM_LANES; lane++) {
@@ -779,6 +972,8 @@ void render_gameplay(const char *title, const Chart *chart, const Gameplay *play
                                  (float)PLAYFIELD_BOTTOM, tex_full_color());
         }
     }
+
+    draw_hold_labels(hold_outcome, hold_flash, now);
 
     if (play && play->combo > 0) {
         snprintf(combo_buf, sizeof(combo_buf), "%d COMBO", play->combo);
@@ -907,7 +1102,11 @@ void render_results(const char *title, const Chart *chart, const Gameplay *play)
                          FONT_ALIGN_CENTER, line);
         y += RESULTS_LINE_STEP;
     }
-    /* y 370 is reserved for the Held line once sustained notes are added. */
+    snprintf(line, sizeof(line), "Held: %d/%d",
+             play ? play->sustained_held : 0,
+             play ? play->sustained_total : 0);
+    draw_text_shadow(RENDER_WIDTH / 2, RESULTS_HELD_Y, 17, COLOR_SOFT,
+                     FONT_ALIGN_CENTER, line);
     if (play && play->notes_total > 0 && play->full_combo) {
         draw_text_shadow(RENDER_WIDTH / 2, RESULTS_FULL_COMBO_Y, 17,
                          COLOR_YELLOW, FONT_ALIGN_CENTER, "FULL COMBO");
