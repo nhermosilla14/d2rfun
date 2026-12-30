@@ -3,13 +3,12 @@
 #include <math.h>
 #include <string.h>
 
-/* StepMania-style anti-mash rules: Good (W4) and Boo (W5) award no score,
- * no gauge gain (Boo drains gauge), and break combo. Only Great or better
- * (W3+/W2/W1) scores points and extends combo. */
+/* StepMania 5.1 default dance rules: ScoreKeeperNormal point weights and
+ * LifeMeterBar normal gauge deltas for a scored row. */
 const JudgementRule JUDGEMENT_RULES[JUDGE_COUNT] = {
-    { 0.0225f, 1000, 40 },
-    { 0.045f, 700, 30 },
-    { 0.090f, 400, 20 },
+    { 0.0225f, 10, 8 },
+    { 0.045f, 9, 8 },
+    { 0.090f, 5, 4 },
     { 0.135f, 0, 0 },
     { 0.180f, 0, -40 },
     { 0.0f, 0, -80 },
@@ -34,6 +33,27 @@ static int chart_note_count(const Chart *chart)
         return CHART_MAX_NOTES;
     }
     return count;
+}
+
+static int count_scoring_units(const Chart *chart)
+{
+    int count = chart_note_count(chart);
+    int units = 0;
+
+    for (int i = 0; i < count; i++) {
+        int seen = 0;
+
+        for (int j = 0; j < i; j++) {
+            if (chart->notes[j].time == chart->notes[i].time) {
+                seen = 1;
+                break;
+            }
+        }
+        if (!seen) {
+            units++;
+        }
+    }
+    return units;
 }
 
 int note_judgement(const Note *note)
@@ -65,16 +85,74 @@ const char *judgement_name(int judgement)
     return JUDGEMENT_NAMES[judgement];
 }
 
-static int apply_judgement(Gameplay *g, Note *note, int judgement, float now)
+int gameplay_score_event(Gameplay *g, int weight, int eligible)
 {
-    note->state = (uint8_t)(judgement + 1);
-    g->score += JUDGEMENT_RULES[judgement].score_value;
+    if (g == NULL || g->scoring_units <= 0 ||
+        g->scoring_events >= g->scoring_units) {
+        return 0;
+    }
+    int64_t n = (int64_t)g->scoring_events + 1;
+    int64_t units = (int64_t)g->scoring_units;
+    int64_t triangle = units * (units + 1) / 2;
+    int64_t z = (int64_t)GAMEPLAY_SCORE_Z;
+    int64_t points = ((int64_t)weight * n * z) / triangle;
+    int64_t max_points = (10LL * n * z) / triangle;
+    int added = (int)points;
+
+    g->scoring_events++;
+    g->score += added;
+    g->point_bonus_remaining -= (int)max_points;
+    if (n == units && eligible) {
+        g->score += g->point_bonus_remaining;
+        added += g->point_bonus_remaining;
+        g->point_bonus_remaining = 0;
+    }
+    return added;
+}
+
+static void resolve_row(Gameplay *g, Chart *chart, float row_time, float now)
+{
+    int count = chart_note_count(chart);
+    int row_notes = 0;
+    int best = -1;
+    int row_miss = 0;
+    int judgement;
+
+    for (int i = 0; i < count; i++) {
+        Note *note = &chart->notes[i];
+        int note_result;
+
+        if (note->time != row_time) {
+            continue;
+        }
+        note_result = note_judgement(note);
+        if (note_result < 0) {
+            return;
+        }
+        row_notes++;
+        if (note_result == JUDGE_MISS) {
+            row_miss = 1;
+        }
+        if (best < 0 || note->offset > chart->notes[best].offset) {
+            best = i;
+        }
+    }
+    if (row_notes == 0 || best < 0) {
+        return;
+    }
+    judgement = row_miss ? JUDGE_MISS : note_judgement(&chart->notes[best]);
+    if (judgement < 0 || judgement >= JUDGE_COUNT) {
+        return;
+    }
+    gameplay_score_event(g, JUDGEMENT_RULES[judgement].weight,
+                         judgement <= JUDGE_PERFECT);
     if (judgement >= JUDGE_GOOD) {
         /* StepMania dance ComboMaintain is W3 (Great): Good, Boo and Miss
-         * all break the combo. */
+         * all break the combo and clear full combo. */
         g->combo = 0;
+        g->full_combo = 0;
     } else {
-        g->combo++;
+        g->combo += row_notes;
         if (g->combo > g->max_combo) {
             g->max_combo = g->combo;
         }
@@ -88,11 +166,22 @@ static int apply_judgement(Gameplay *g, Note *note, int judgement, float now)
         g->failed = 1;
         g->finished = 1;
     }
-    g->counts[judgement]++;
-    g->notes_judged++;
     g->last_judgement = judgement;
     g->last_judgement_combo = g->combo;
     g->last_judgement_time = now;
+}
+
+static int apply_note_judgement(Gameplay *g, Chart *chart, int index,
+                                int judgement, float offset, float now)
+{
+    Note *note = &chart->notes[index];
+    float row_time = note->time;
+
+    note->state = (uint8_t)(judgement + 1);
+    note->offset = offset;
+    g->counts[judgement]++;
+    g->notes_judged++;
+    resolve_row(g, chart, row_time, now);
     return judgement;
 }
 
@@ -104,14 +193,18 @@ void gameplay_init(Gameplay *g, Chart *chart)
     memset(g, 0, sizeof(*g));
     g->last_judgement = -1;
     g->gauge = GAMEPLAY_GAUGE_START;
+    g->full_combo = 1;
+    g->point_bonus_remaining = GAMEPLAY_SCORE_MAX;
     if (chart == NULL) {
         return;
     }
     int count = chart_note_count(chart);
     for (int i = 0; i < count; i++) {
         chart->notes[i].state = NOTE_UNJUDGED;
+        chart->notes[i].offset = 0.0f;
     }
     g->notes_total = count;
+    g->scoring_units = count_scoring_units(chart);
 }
 
 int gameplay_press(Gameplay *g, Chart *chart, int lane, float now)
@@ -144,8 +237,9 @@ int gameplay_press(Gameplay *g, Chart *chart, int lane, float now)
     if (!(note->time <= now + window)) {
         return -1;
     }
-    int judgement = judgement_for_error(now - note->time);
-    return apply_judgement(g, note, judgement, now);
+    float offset = now - note->time;
+    int judgement = judgement_for_error(offset);
+    return apply_note_judgement(g, chart, best, judgement, offset, now);
 }
 
 static int find_oldest_miss(const Chart *chart, float now, float window)
@@ -182,7 +276,7 @@ int gameplay_advance(Gameplay *g, Chart *chart, float now, JudgementEvent *out,
             break;
         }
         Note *note = &chart->notes[index];
-        apply_judgement(g, note, JUDGE_MISS, now);
+        apply_note_judgement(g, chart, index, JUDGE_MISS, 0.0f, now);
         out[written].lane = note->lane;
         out[written].judgement = (uint8_t)JUDGE_MISS;
         out[written].note_time = note->time;

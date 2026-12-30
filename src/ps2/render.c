@@ -84,8 +84,9 @@
 
 #define RESULTS_SCORE_Y 194
 #define RESULTS_COMBO_Y 256
-#define RESULTS_LINES_Y 282
-#define RESULTS_LINE_STEP 20
+#define RESULTS_LINES_Y 274
+#define RESULTS_LINE_STEP 16
+#define RESULTS_FULL_COMBO_Y 388
 
 /* Dance gauge slots measured from the HUD background. */
 #define GAUGE_SLOT_COUNT 19
@@ -735,7 +736,7 @@ void render_gameplay(const char *title, const Chart *chart, const Gameplay *play
     fit_text(title_buf, sizeof(title_buf), title ? title : "", 27, 228);
     draw_text_outline(26, 3, 27, COLOR_WHITE, FONT_ALIGN_LEFT, title_buf);
 
-    snprintf(score_buf, sizeof(score_buf), "%05d", play ? play->score : 0);
+    snprintf(score_buf, sizeof(score_buf), "%09d", play ? play->score : 0);
     draw_text_outline(RENDER_WIDTH - 12, 3, 27, COLOR_YELLOW, FONT_ALIGN_RIGHT,
                       score_buf);
     draw_text_outline(RENDER_WIDTH - 12 - font_text_width(score_buf, 27) - 12,
@@ -889,7 +890,7 @@ void render_results(const char *title, const Chart *chart, const Gameplay *play)
                          FONT_ALIGN_CENTER, info);
     }
 
-    snprintf(line, sizeof(line), "%05d", play ? play->score : 0);
+    snprintf(line, sizeof(line), "%09d", play ? play->score : 0);
     draw_text_outline(RENDER_WIDTH / 2, RESULTS_SCORE_Y, 38, COLOR_YELLOW,
                       FONT_ALIGN_CENTER, line);
     snprintf(line, sizeof(line), "MAX COMBO   %d",
@@ -905,6 +906,11 @@ void render_results(const char *title, const Chart *chart, const Gameplay *play)
         draw_text_shadow(RENDER_WIDTH / 2, y, 17, g_judgement_colors[index],
                          FONT_ALIGN_CENTER, line);
         y += RESULTS_LINE_STEP;
+    }
+    /* y 370 is reserved for the Held line once sustained notes are added. */
+    if (play && play->notes_total > 0 && play->full_combo) {
+        draw_text_shadow(RENDER_WIDTH / 2, RESULTS_FULL_COMBO_Y, 17,
+                         COLOR_YELLOW, FONT_ALIGN_CENTER, "FULL COMBO");
     }
     draw_footer("CROSS: CONTINUE");
 }
@@ -1003,7 +1009,7 @@ void render_failure(const char *title, const Chart *chart, const Gameplay *play)
 
     draw_text_shadow(RENDER_WIDTH / 2, 208, 18, COLOR_SOFT,
                      FONT_ALIGN_CENTER, "SCORE");
-    snprintf(line, sizeof(line), "%05d", play ? play->score : 0);
+    snprintf(line, sizeof(line), "%09d", play ? play->score : 0);
     draw_text_outline(RENDER_WIDTH / 2, 236, 38, COLOR_YELLOW,
                       FONT_ALIGN_CENTER, line);
     draw_text_shadow(RENDER_WIDTH / 2, 300, 18, JUDGE_MISS_COLOR,

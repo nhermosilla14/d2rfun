@@ -523,7 +523,7 @@ def check_play(events, _lines):
         results = events[results_index]
         expected = {
             "song": "Alpha",
-            "score": "16000",
+            "score": "100000000",
             "max_combo": "16",
             "marvelous": "16",
             "perfect": "0",
@@ -828,7 +828,7 @@ def check_difficulty(events, _lines):
     results = events[4]
     expected = {
         "song": "Alpha",
-        "score": "4000",
+        "score": "100000000",
         "max_combo": "4",
         "marvelous": "4",
         "perfect": "0",
@@ -888,7 +888,7 @@ def check_direct(events, _lines):
     else:
         expected = {
             "song": "Alpha",
-            "score": "4000",
+            "score": "100000000",
             "max_combo": "4",
             "marvelous": "4",
             "perfect": "0",

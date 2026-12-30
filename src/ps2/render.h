@@ -54,11 +54,12 @@ void render_pause_menu(int selected);
  * values; Up/Down selects, Left/Right changes the value. */
 void render_settings_menu(int selected);
 
-/* Results: plaque, song info, score, max combo and judgement counts. */
+/* Results: plaque, song info, 9-digit score, max combo, judgement counts and
+ * FULL COMBO when the chart was played without a Good/Boo/Miss. */
 void render_results(const char *title, const Chart *chart, const Gameplay *play);
 
 /* Failure screen shown when the dance gauge reaches zero: red plaque, song
- * info, score and footer hint. */
+ * info, 9-digit score and footer hint. */
 void render_failure(const char *title, const Chart *chart, const Gameplay *play);
 
 /* Centered message screen with a title plaque and wrapped detail text over the

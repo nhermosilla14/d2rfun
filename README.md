@@ -121,28 +121,37 @@ resume, restart or exit), and Select opens Settings.
 Arrows scroll toward the receptors at the top of the screen. Hit each arrow when it reaches
 its receptor:
 
-| Judgement | Timing window | Score |
-| --- | --- | --- |
-| Marvelous | within 22.5 ms | 1000 |
-| Perfect | within 45 ms | 700 |
-| Great | within 90 ms | 400 |
-| Good | within 135 ms | 0 |
-| Boo | within 180 ms | 0 |
-| Miss | later than 180 ms or not hit | 0 |
+| Judgement | Timing window | Point weight | Gauge |
+| --- | --- | --- | --- |
+| Marvelous | within 22.5 ms | 10 | +8 |
+| Perfect | within 45 ms | 9 | +8 |
+| Great | within 90 ms | 5 | +4 |
+| Good | within 135 ms | 0 | 0 |
+| Boo | within 180 ms | 0 | -40 |
+| Miss | later than 180 ms or not hit | 0 | -80 |
 
-Only Marvelous, Perfect and Great hits add score and build combo. Good, Boo and Miss break
-the combo (StepMania's default dance combo-maintain threshold is Great), and Good and Boo
-award no points, so mashing buttons across lanes cannot build combo or a high score.
-Receptors brighten while their lane is held or was just hit, and a judgement flash appears
-in the middle of the screen.
+Scoring follows StepMania's default dance rules. Notes that share a row (a chord) are
+scored once when the last note in the row is judged: any Miss on the row makes the row a
+Miss, otherwise the note with the largest signed timing offset decides the row judgement.
+Each song is normalised to a maximum of 100,000,000 points; the point weights above feed
+per-row scoring events, and the final Perfect-or-better event receives the remaining point
+bonus, so an all-Marvelous chart totals exactly 100,000,000. Empty presses that hit no
+pending note are ignored and cost nothing.
 
-The bar in the HUD is a **dance gauge**, not a song timeline. It starts at 50%; Great or
-better hits raise it (more for better timing) up to 100%; Good leaves it unchanged; Boos
-and Misses drain it. The filled slots
-form a traffic-light gradient from red through yellow to green. If the gauge reaches zero,
-the song stops immediately and a **FAILED** screen shows your score. Otherwise, when the
-song ends, the results screen shows your score, max combo and counts for each judgement.
-Cross or Circle returns to the song list from either screen.
+Combo continues when a row is Great or better, adding every note in a chord to the combo,
+and resets when a row is Good, Boo or Miss. A separate full-combo flag starts true and is
+cleared when a row is judged Good, Boo or Miss; the results screen shows FULL COMBO when it
+survives. Receptors brighten while their lane is held or was just hit, and a judgement
+flash appears in the middle of the screen.
+
+The bar in the HUD is a **dance gauge**, not a song timeline. It starts at 50% (500 of
+1000) and uses the per-row gauge deltas in the table above, clamped to 0-100%. The filled
+slots form a traffic-light gradient from red through yellow to green. If the gauge reaches
+zero, the song stops immediately and a **FAILED** screen shows your score. Otherwise, when
+the song ends, the results screen shows your score, max combo, counts for each judgement
+and FULL COMBO when earned. The HUD, results and failure screens show scores zero-padded
+to nine digits so 100,000,000 fits without clipping. Cross or Circle returns to the song
+list from either screen.
 
 Press Start during gameplay to open the pause menu:
 

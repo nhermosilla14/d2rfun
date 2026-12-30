@@ -33,6 +33,7 @@ typedef struct {
     float time;
     uint8_t lane;
     uint8_t state;
+    float offset; /* Signed judgement error (now - time); 0 when missed. */
 } Note;
 
 typedef struct {
