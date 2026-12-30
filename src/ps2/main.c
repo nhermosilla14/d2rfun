@@ -28,7 +28,8 @@ static void render_app(void)
         break;
     case APP_GAMEPLAY:
         render_gameplay(app_current_title(), app_chart(), app_gameplay(),
-                        audio_song_time(), input_state(), app_lane_flash());
+                        audio_song_time(), app_countdown_remaining(),
+                        input_state(), app_lane_flash());
         if (app_gameplay_paused()) {
             render_pause_menu(app_pause_selected());
         }

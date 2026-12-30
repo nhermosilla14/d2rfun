@@ -711,11 +711,14 @@ static void draw_gauge(float gauge)
 }
 
 void render_gameplay(const char *title, const Chart *chart, const Gameplay *play,
-                     float now, uint32_t held, const float *lane_flash)
+                     float now, float countdown, uint32_t held,
+                     const float *lane_flash)
 {
     char title_buf[64];
     char score_buf[24];
     char combo_buf[24];
+    char countdown_buf[8];
+    float timeline = countdown > 0.0f ? -countdown : now;
     int lane;
     int index;
 
@@ -766,7 +769,7 @@ void render_gameplay(const char *title, const Chart *chart, const Gameplay *play
             if (note->state != NOTE_UNJUDGED || note->lane >= SIM_LANES) {
                 continue;
             }
-            y = (float)RECEPTOR_Y + (note->time - now) * SCROLL_SPEED;
+            y = (float)RECEPTOR_Y + (note->time - timeline) * SCROLL_SPEED;
             x = LANE_FIRST_X + ARROW_INSET + (int)note->lane * LANE_WIDTH;
             draw_texture_clipped(&g_arrow_tex[SIM_LANES + note->lane],
                                  (float)x, y, (float)ARROW_SIZE,
@@ -790,6 +793,25 @@ void render_gameplay(const char *title, const Chart *chart, const Gameplay *play
                               g_judgement_colors[play->last_judgement],
                               FONT_ALIGN_CENTER, name);
         }
+    }
+
+    if (countdown > 0.0f) {
+        int value = (int)countdown;
+
+        if ((float)value < countdown) {
+            value++;
+        }
+        if (value < 1) {
+            value = 1;
+        }
+        if (value > 3) {
+            value = 3;
+        }
+        snprintf(countdown_buf, sizeof(countdown_buf), "%d", value);
+        draw_text_shadow(RENDER_WIDTH / 2, 126, 22, COLOR_CYAN,
+                         FONT_ALIGN_CENTER, "GET READY");
+        draw_text_outline(RENDER_WIDTH / 2, 154, 64, COLOR_YELLOW,
+                          FONT_ALIGN_CENTER, countdown_buf);
     }
 
     draw_text_shadow(145, FOOTER_Y, 18, COLOR_WHITE, FONT_ALIGN_CENTER,

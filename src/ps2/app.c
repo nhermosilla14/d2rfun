@@ -1,6 +1,9 @@
 #include <stddef.h>
 #include <stdio.h>
 
+#include <kernel.h>
+#include <timer.h>
+
 #include "core/input.h"
 #include "core/simfile.h"
 #include "ps2/app.h"
@@ -27,10 +30,40 @@ static int g_playing_song = -1;
 static int g_autoplay;
 static int g_gameplay_paused;
 static int g_pause_selected;
+static int g_countdown_active;
+static float g_countdown_remaining;
+static uint32_t g_countdown_last_us;
 static AppState g_state;
 static AppMessage g_message;
 static int g_selected;
 static int g_pack_selected;
+
+static uint32_t ee_time_us(void)
+{
+    u64 clocks = GetTimerSystemTime();
+    u32 seconds = 0;
+    u32 usec = 0;
+
+    TimerBusClock2USec(clocks, &seconds, &usec);
+    return seconds * 1000000u + usec;
+}
+
+static void advance_countdown(void)
+{
+    uint32_t now = ee_time_us();
+    uint32_t elapsed;
+
+    if (!g_countdown_active) {
+        g_countdown_last_us = now;
+        return;
+    }
+    elapsed = now - g_countdown_last_us;
+    g_countdown_last_us = now;
+    g_countdown_remaining -= (float)elapsed / 1000000.0f;
+    if (g_countdown_remaining < 0.0f) {
+        g_countdown_remaining = 0.0f;
+    }
+}
 
 static int load_charts(const SongEntry *song)
 {
@@ -100,12 +133,16 @@ static void start_song(const SongEntry *song, Chart *chart)
         g_message = APP_MESSAGE_AUDIO_ERROR;
         return;
     }
+    audio_pause();
     gameplay_init(&g_gameplay, chart);
     for (int lane = 0; lane < SIM_LANES; lane++) {
         g_lane_flash[lane] = -1000.0f;
     }
     g_gameplay_paused = 0;
     g_pause_selected = 0;
+    g_countdown_active = 1;
+    g_countdown_remaining = GAMEPLAY_COUNTDOWN_SEC;
+    g_countdown_last_us = ee_time_us();
     g_playing_song = g_selected;
     g_state = APP_GAMEPLAY;
 }
@@ -139,6 +176,9 @@ void app_init(void)
     g_difficulty_selected = 0;
     g_gameplay_paused = 0;
     g_pause_selected = 0;
+    g_countdown_active = 0;
+    g_countdown_remaining = 0.0f;
+    g_countdown_last_us = 0;
 
     if (!boot_usb_mounted() && !boot_mmce_mounted()) {
         g_state = APP_MESSAGE;
@@ -171,8 +211,16 @@ int app_pause_selected(void)
     return g_pause_selected;
 }
 
+float app_countdown_remaining(void)
+{
+    return g_countdown_active ? g_countdown_remaining : 0.0f;
+}
+
 static void pause_gameplay(void)
 {
+    if (g_countdown_active) {
+        advance_countdown();
+    }
     audio_pause();
     g_gameplay_paused = 1;
     g_pause_selected = 0;
@@ -180,7 +228,11 @@ static void pause_gameplay(void)
 
 static void resume_gameplay(void)
 {
-    audio_resume();
+    if (g_countdown_active) {
+        g_countdown_last_us = ee_time_us();
+    } else {
+        audio_resume();
+    }
     g_gameplay_paused = 0;
 }
 
@@ -189,6 +241,8 @@ static void exit_to_song_list(void)
     audio_stop();
     g_gameplay_paused = 0;
     g_pause_selected = 0;
+    g_countdown_active = 0;
+    g_countdown_remaining = 0.0f;
     g_state = APP_SONG_LIST;
 }
 
@@ -252,8 +306,25 @@ static void update_gameplay(uint32_t pressed)
     }
     if (audio_has_error()) {
         audio_stop();
+        g_countdown_active = 0;
+        g_countdown_remaining = 0.0f;
         g_state = APP_MESSAGE;
         g_message = APP_MESSAGE_AUDIO_ERROR;
+        return;
+    }
+    if (g_countdown_active) {
+        advance_countdown();
+        if (g_countdown_remaining > 0.0f) {
+            if (pressed & INPUT_SELECT) {
+                exit_to_song_list();
+            } else if (pressed & INPUT_START) {
+                pause_gameplay();
+            }
+            return;
+        }
+        g_countdown_active = 0;
+        g_countdown_remaining = 0.0f;
+        audio_resume();
         return;
     }
     now = audio_song_time();

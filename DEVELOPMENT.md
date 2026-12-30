@@ -179,7 +179,7 @@ Build and run:
 make && make test-e2e
 ```
 
-`make test-e2e` uses `.venv/bin/python` when it exists. By default it runs eleven scenarios
+`make test-e2e` uses `.venv/bin/python` when it exists. By default it runs twelve scenarios
 in order, each with its own FAT32 USB image and `D2R/TEST.TXT` pointing at a scenario in
 the game:
 
@@ -204,6 +204,10 @@ the game:
   `Alpha|Beta`, difficulty list `Beginner:1|Hard:8`, gameplay for `Alpha` at Beginner
   (16 notes), results with `score=16000`, `max_combo=16`, `marvelous=16` and all other
   judgement counts 0, and a final song list after Cross.
+- `countdown`: opens `Alpha` and asserts the pre-song countdown: `countdown=start`
+  (remaining 3.0, audio time 0), `countdown=mid` (remaining ~2.6, audio still paused),
+  `countdown=done` (countdown over at audio time ~0), then `countdown=playing` (audio clock
+  past 0.5 s) before Select returns to the song list.
 - `failure`: uses the same fixture songs, opens `Alpha` at Beginner without autoplay and
   lets seven notes miss; the dance gauge reaches zero mid-song, the audio stops and the
   failure screen logs `screen=failure song=Alpha score=0 max_combo=0 gauge=0`, then Confirm
@@ -216,8 +220,8 @@ the game:
   `#MUSIC:audio.wav`) containing a 44.1 kHz sine WAV and verifies autoplay through gameplay
   to results (`score=4000`, `max_combo=4`, `marvelous=4`) and back to the song list,
   exercising streaming decode, resampling and prebuffering.
-- `pause`: autoplays `Alpha`, opens the pause menu with Start, verifies the song clock is
-  frozen while paused, resumes and checks the clock advances, pauses again and selects
+- `pause`: autoplays `Alpha`, waits for the song clock to pass 0.5 s (after the countdown),
+  opens the pause menu with Start, verifies the song clock is frozen while paused, resumes and checks the clock advances, pauses again and selects
   Restart to check the clock resets near zero, then pauses again and selects Exit to return
   to the song list.
 - `library`: stages 70 minimal songs under one pack and asserts the song list reports

@@ -95,6 +95,11 @@ Choose a pack, choose a song, then choose a difficulty. Every `dance-single` cha
 Medium, Hard, Challenge and Edit (unknown or missing names appear afterwards, with
 missing names shown as "Normal").
 
+Starting a chart shows a 3-second **GET READY** countdown (3, 2, 1). The music stays paused
+while the arrows scroll in, and notes are not judged until the song starts, so songs whose
+first notes land right at the beginning are still playable. During the countdown you can
+press Select to return to the song list or Start to pause.
+
 Arrows scroll toward the receptors at the top of the screen. Hit each arrow when it reaches
 its receptor:
 

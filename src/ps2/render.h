@@ -41,9 +41,11 @@ void render_difficulty(const char *title, const Chart *charts, int count,
                        int selected);
 
 /* Gameplay: HUD background, title/score/dance gauge, receptors, scrolling
- * notes, combo, judgement flash and footer hints. */
+ * notes, combo, judgement flash, footer hints and an optional pre-song
+ * countdown (countdown > 0 shows 3/2/1 and scrolls notes at -countdown). */
 void render_gameplay(const char *title, const Chart *chart, const Gameplay *play,
-                     float now, uint32_t held, const float *lane_flash);
+                     float now, float countdown, uint32_t held,
+                     const float *lane_flash);
 
 /* Translucent pause overlay with RESUME / RESTART / EXIT options. */
 void render_pause_menu(int selected);

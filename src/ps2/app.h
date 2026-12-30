@@ -36,10 +36,17 @@ void app_update(uint32_t pressed, uint32_t held);
 void app_set_autoplay(int enabled);
 int app_autoplay(void);
 
+#define GAMEPLAY_COUNTDOWN_SEC 3.0f
+
 /* Pause menu state during APP_GAMEPLAY (options: 0 resume, 1 restart,
  * 2 exit to song list). */
 int app_gameplay_paused(void);
 int app_pause_selected(void);
+
+/* Seconds left in the pre-song countdown (0 when normal gameplay has
+ * started). During the countdown audio stays paused, arrows scroll in using
+ * negative song time, and notes are not judged. */
+float app_countdown_remaining(void);
 
 AppState app_state(void);
 int app_selected(void);

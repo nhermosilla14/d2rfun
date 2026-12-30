@@ -90,7 +90,14 @@ enum test_phase {
     PHASE_FAILURE_WAIT_GAMEPLAY,
     PHASE_FAILURE_WAIT_FAILED,
     PHASE_FAILURE_HOLD_FAILED,
-    PHASE_FAILURE_WAIT_LIST_AFTER
+    PHASE_FAILURE_WAIT_LIST_AFTER,
+    PHASE_COUNTDOWN_WAIT_LIST,
+    PHASE_COUNTDOWN_WAIT_DIFFICULTY,
+    PHASE_COUNTDOWN_WAIT_GAMEPLAY,
+    PHASE_COUNTDOWN_WAIT_MID,
+    PHASE_COUNTDOWN_WAIT_DONE,
+    PHASE_COUNTDOWN_WAIT_PLAYING,
+    PHASE_COUNTDOWN_WAIT_LIST_AFTER
 };
 
 static int g_state = TEST_STATE_OFF;
@@ -651,14 +658,20 @@ static void step_pause(void)
             finish_test();
         } else if (app_state() == APP_GAMEPLAY) {
             log_gameplay_screen();
-            g_wait = 45;
+            g_wait = 0;
             g_phase = PHASE_PAUSE_HOLD_BEFORE;
         }
         break;
     case PHASE_PAUSE_HOLD_BEFORE:
-        if (--g_wait <= 0) {
+        if (app_state() == APP_MESSAGE) {
+            add_event("screen=message reason=%s\n", app_message_reason());
+            finish_test();
+        } else if (audio_song_time() >= 0.5f) {
             queue_press(INPUT_START);
             g_phase = PHASE_PAUSE_WAIT_PAUSED;
+        } else if (++g_wait > 600) {
+            add_event("pause=timeout\n");
+            finish_test();
         }
         break;
     case PHASE_PAUSE_WAIT_PAUSED:
@@ -833,6 +846,86 @@ static void step_failure(void)
     }
 }
 
+static void step_countdown(void)
+{
+    switch (g_phase) {
+    case PHASE_COUNTDOWN_WAIT_LIST:
+        if (app_state() == APP_MESSAGE) {
+            add_event("screen=message reason=%s\n", app_message_reason());
+            finish_test();
+        } else if (app_state() == APP_SONG_LIST) {
+            log_song_list();
+            queue_press(INPUT_CONFIRM);
+            g_phase = PHASE_COUNTDOWN_WAIT_DIFFICULTY;
+        }
+        break;
+    case PHASE_COUNTDOWN_WAIT_DIFFICULTY:
+        if (app_state() == APP_MESSAGE) {
+            add_event("screen=message reason=%s\n", app_message_reason());
+            finish_test();
+        } else if (app_state() == APP_DIFFICULTY) {
+            log_difficulty_screen();
+            queue_press(INPUT_CONFIRM);
+            g_phase = PHASE_COUNTDOWN_WAIT_GAMEPLAY;
+        }
+        break;
+    case PHASE_COUNTDOWN_WAIT_GAMEPLAY:
+        if (app_state() == APP_MESSAGE) {
+            add_event("screen=message reason=%s\n", app_message_reason());
+            finish_test();
+        } else if (app_state() == APP_GAMEPLAY) {
+            log_gameplay_screen();
+            add_event("countdown=start remaining=%.3f time=%.3f\n",
+                      (double)app_countdown_remaining(),
+                      (double)audio_song_time());
+            g_phase = PHASE_COUNTDOWN_WAIT_MID;
+        }
+        break;
+    case PHASE_COUNTDOWN_WAIT_MID:
+        if (app_state() == APP_MESSAGE) {
+            add_event("screen=message reason=%s\n", app_message_reason());
+            finish_test();
+        } else if (app_state() == APP_GAMEPLAY &&
+                   app_countdown_remaining() > 0.0f &&
+                   app_countdown_remaining() <= 2.6f) {
+            add_event("countdown=mid remaining=%.3f time=%.3f\n",
+                      (double)app_countdown_remaining(),
+                      (double)audio_song_time());
+            g_phase = PHASE_COUNTDOWN_WAIT_DONE;
+        }
+        break;
+    case PHASE_COUNTDOWN_WAIT_DONE:
+        if (app_state() == APP_MESSAGE) {
+            add_event("screen=message reason=%s\n", app_message_reason());
+            finish_test();
+        } else if (app_countdown_remaining() <= 0.0f) {
+            add_event("countdown=done time=%.3f\n",
+                      (double)audio_song_time());
+            g_phase = PHASE_COUNTDOWN_WAIT_PLAYING;
+        }
+        break;
+    case PHASE_COUNTDOWN_WAIT_PLAYING:
+        if (app_state() == APP_MESSAGE) {
+            add_event("screen=message reason=%s\n", app_message_reason());
+            finish_test();
+        } else if (audio_song_time() >= 0.5f) {
+            add_event("countdown=playing time=%.3f\n",
+                      (double)audio_song_time());
+            queue_press(INPUT_SELECT);
+            g_phase = PHASE_COUNTDOWN_WAIT_LIST_AFTER;
+        }
+        break;
+    case PHASE_COUNTDOWN_WAIT_LIST_AFTER:
+        if (app_state() == APP_SONG_LIST) {
+            add_event("screen=songlist\n");
+            finish_test();
+        }
+        break;
+    default:
+        break;
+    }
+}
+
 static void step_library(void)
 {
     if (app_state() == APP_MESSAGE) {
@@ -926,7 +1019,8 @@ static void start_scenario(void)
                strcmp(g_scenario, "pause") == 0 ||
                strcmp(g_scenario, "library") == 0 ||
                strcmp(g_scenario, "packs") == 0 ||
-               strcmp(g_scenario, "failure") == 0) {
+               strcmp(g_scenario, "failure") == 0 ||
+               strcmp(g_scenario, "countdown") == 0) {
         if (strcmp(g_scenario, "audio") == 0) {
             g_phase = PHASE_AUDIO_WAIT_LIST;
         } else if (strcmp(g_scenario, "play") == 0) {
@@ -939,6 +1033,8 @@ static void start_scenario(void)
             g_phase = PHASE_PACKS_WAIT_INITIAL;
         } else if (strcmp(g_scenario, "failure") == 0) {
             g_phase = PHASE_FAILURE_WAIT_LIST;
+        } else if (strcmp(g_scenario, "countdown") == 0) {
+            g_phase = PHASE_COUNTDOWN_WAIT_LIST;
         }
         g_state = TEST_STATE_RUNNING;
     } else {
@@ -1012,6 +1108,8 @@ void testmode_tick(void)
         step_packs();
     } else if (strcmp(g_scenario, "failure") == 0) {
         step_failure();
+    } else if (strcmp(g_scenario, "countdown") == 0) {
+        step_countdown();
     }
 }
 

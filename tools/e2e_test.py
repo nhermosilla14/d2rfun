@@ -26,8 +26,8 @@ DONE_TIMEOUT = 120.0
 POLL_INTERVAL = 0.1
 STOP_TIMEOUT = 5.0
 DEFAULT_SCENARIOS = (
-    "boot", "menu", "empty", "audio", "play", "failure", "difficulty", "direct",
-    "pause", "library", "packs",
+    "boot", "menu", "empty", "audio", "play", "countdown", "failure",
+    "difficulty", "direct", "pause", "library", "packs",
 )
 ALPHA_DURATION = 10.0
 BETA_DURATION = 4.0
@@ -176,6 +176,10 @@ def prepare_play(scenario_dir):
 
 def prepare_failure(scenario_dir):
     return prepare_songs(scenario_dir, "failure")
+
+
+def prepare_countdown(scenario_dir):
+    return prepare_songs(scenario_dir, "countdown")
 
 
 def prepare_difficulty(scenario_dir):
@@ -543,6 +547,53 @@ def check_play(events, _lines):
     return failures
 
 
+def check_countdown(events, _lines):
+    failures = []
+    first = events[0] if events else {}
+    if first.get("screen") != "songlist" or first.get("songs") != "2":
+        failures.append(
+            "event 0: expected songlist songs=2, got "
+            f"{first.get('screen')!r} songs={first.get('songs')!r}"
+        )
+    if not any(event.get("screen") == "difficulty" for event in events):
+        failures.append("expected a screen=difficulty event")
+    if not any(event.get("screen") == "gameplay" for event in events):
+        failures.append("expected a screen=gameplay event")
+    if not events or events[-1].get("screen") != "songlist":
+        failures.append("expected final screen=songlist")
+    countdown = [event for event in events if "countdown" in event]
+    stages = [event.get("countdown") for event in countdown]
+    expected = ["start", "mid", "done", "playing"]
+    if stages != expected:
+        failures.append(
+            f"countdown stages: expected {expected}, got {stages!r}"
+        )
+        return failures
+    try:
+        start_rem = float(countdown[0].get("remaining", ""))
+        start_time = float(countdown[0].get("time", ""))
+        mid_rem = float(countdown[1].get("remaining", ""))
+        mid_time = float(countdown[1].get("time", ""))
+        done_time = float(countdown[2].get("time", ""))
+        playing_time = float(countdown[3].get("time", ""))
+    except ValueError:
+        failures.append("countdown event has invalid numeric value")
+        return failures
+    if start_rem < 2.8:
+        failures.append(f"countdown start remaining too small: {start_rem:.3f}")
+    if abs(start_time) > 0.2:
+        failures.append(f"audio advanced during countdown start: {start_time:.3f}")
+    if not (1.5 <= mid_rem <= 2.7):
+        failures.append(f"countdown mid remaining out of range: {mid_rem:.3f}")
+    if abs(mid_time) > 0.2:
+        failures.append(f"audio advanced during countdown mid: {mid_time:.3f}")
+    if abs(done_time) > 0.3:
+        failures.append(f"audio clock at countdown end out of range: {done_time:.3f}")
+    if playing_time < 0.5:
+        failures.append(f"audio did not advance after countdown: {playing_time:.3f}")
+    return failures
+
+
 def check_failure(events, _lines):
     failures = []
     if len(events) != 5:
@@ -824,6 +875,7 @@ SCENARIOS = {
     "empty": {"prepare": prepare_empty, "check": check_empty},
     "audio": {"prepare": prepare_audio, "check": check_audio},
     "play": {"prepare": prepare_play, "check": check_play},
+    "countdown": {"prepare": prepare_countdown, "check": check_countdown},
     "failure": {"prepare": prepare_failure, "check": check_failure},
     "difficulty": {"prepare": prepare_difficulty, "check": check_difficulty},
     "direct": {"prepare": prepare_direct, "check": check_direct},
