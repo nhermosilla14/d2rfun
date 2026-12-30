@@ -131,7 +131,8 @@ then runs the Python unittest suite.
   difficulty ordering, chart limits, error codes and fixed limits.
 - `tests/host/test_gameplay.c` covers gameplay rules: judgement windows, names and scores,
   press handling (earliest-note priority, lane isolation, chords, ignored presses), miss
-  marking with `max_out` draining, combo and max combo, dance gauge
+  marking with `max_out` draining, combo/max combo (combo breaks on Good/Boo/Miss),
+  StepMania-style zero score for Good/Boo and mashing prevention, dance gauge
   deltas/clamping/failure, the finish predicate, autoplay over a parsed fixture chart and a
   constructed chart, and reset on `gameplay_init`.
 - `tests/host/test_wav.c` covers the WAV header validator: canonical headers with 44100 and

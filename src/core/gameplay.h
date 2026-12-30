@@ -83,7 +83,8 @@ void gameplay_init(Gameplay *g, Chart *chart);
  * there is none, or that note's time is > now + 0.180f, the press is ignored:
  * -1 is returned and no state changes. Otherwise the note gets the judgement
  * for |now - note.time|, the score gains that judgement's score value, combo
- * increments for Marvelous..Boo and resets to 0 on Miss, max_combo tracks the
+ * increments for Marvelous..Great and resets to 0 on Good, Boo or Miss (as in
+ * StepMania's default dance ComboMaintain=W3), max_combo tracks the
  * highest combo, the counts and notes_judged advance, last_judgement_time is
  * set to now and the judgement index is returned. The dance gauge changes by
  * the rule's gauge_delta (clamped to 0..GAMEPLAY_GAUGE_MAX); if it reaches 0
