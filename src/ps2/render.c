@@ -260,7 +260,14 @@ static void fit_text(char *dst, size_t capacity, const char *src, int px,
 
 static void draw_footer(const char *text)
 {
-    draw_text_shadow(RENDER_WIDTH / 2, FOOTER_Y, 18, COLOR_WHITE,
+    int size = 18;
+    int y;
+
+    while (size > 12 && font_text_width(text, size) > RENDER_WIDTH - 36) {
+        size--;
+    }
+    y = FOOTER_Y + (18 - size) / 2;
+    draw_text_shadow(RENDER_WIDTH / 2, y, size, COLOR_WHITE,
                      FONT_ALIGN_CENTER, text);
 }
 
@@ -542,7 +549,7 @@ void render_pack_list(int selected)
                       FONT_ALIGN_RIGHT, count_buf);
         }
     }
-    draw_footer("UP/DOWN: SELECT   CROSS: OPEN");
+    draw_footer("UP/DOWN: MOVE   CROSS: OPEN   SELECT: SETTINGS");
 }
 
 void render_song_list(int count, int selected, const char *pack_title)
@@ -600,7 +607,7 @@ void render_song_list(int count, int selected, const char *pack_title)
             }
         }
     }
-    draw_footer("UP/DOWN: SELECT   CROSS: PLAY   CIRCLE: BACK");
+    draw_footer("UP/DOWN: MOVE   CROSS: PLAY   CIRCLE: BACK   SELECT: SETTINGS");
 }
 
 void render_difficulty(const char *title, const Chart *charts, int count,
@@ -661,7 +668,7 @@ void render_difficulty(const char *title, const Chart *charts, int count,
             }
         }
     }
-    draw_footer("UP/DOWN: SELECT   CROSS: PLAY   CIRCLE: BACK");
+    draw_footer("UP/DOWN: MOVE   CROSS: PLAY   CIRCLE: BACK   SELECT: SETTINGS");
 }
 
 static u32 mix_color(u32 from, u32 to, int amount)
@@ -1056,10 +1063,7 @@ void render_gameplay(const char *title, const Chart *chart, const Gameplay *play
                           FONT_ALIGN_CENTER, countdown_buf);
     }
 
-    draw_text_shadow(145, FOOTER_Y, 18, COLOR_WHITE, FONT_ALIGN_CENTER,
-                     "ARROWS: HIT");
-    draw_text_shadow(470, FOOTER_Y, 18, COLOR_WHITE, FONT_ALIGN_CENTER,
-                     "START: PAUSE");
+    draw_footer("ARROWS: HIT   SELECT: SETTINGS   START: PAUSE");
 }
 
 void render_pause_menu(int selected)
@@ -1102,7 +1106,7 @@ void render_pause_menu(int selected)
                       FONT_ALIGN_CENTER, options[index]);
         }
     }
-    draw_footer("UP/DOWN: SELECT   CROSS: OK   CIRCLE: RESUME");
+    draw_footer("UP/DOWN: MOVE   CROSS: OK   CIRCLE: RESUME   SELECT: SETTINGS");
 }
 
 void render_results(const char *title, const Chart *chart, const Gameplay *play)
@@ -1159,7 +1163,7 @@ void render_results(const char *title, const Chart *chart, const Gameplay *play)
         draw_text_shadow(RENDER_WIDTH / 2, RESULTS_FULL_COMBO_Y, 17,
                          COLOR_YELLOW, FONT_ALIGN_CENTER, "FULL COMBO");
     }
-    draw_footer("CROSS: CONTINUE");
+    draw_footer("CROSS: CONTINUE   SELECT: SETTINGS");
 }
 
 void render_settings_menu(int selected)
@@ -1225,7 +1229,7 @@ void render_settings_menu(int selected)
                       FONT_ALIGN_RIGHT, value_buf);
         }
     }
-    draw_footer("UP/DOWN: SELECT   LEFT/RIGHT: CHANGE   CIRCLE: CLOSE");
+    draw_footer("UP/DOWN: MOVE   LEFT/RIGHT: CHANGE   SELECT/CIRCLE: CLOSE");
 }
 
 void render_failure(const char *title, const Chart *chart, const Gameplay *play)
@@ -1261,7 +1265,7 @@ void render_failure(const char *title, const Chart *chart, const Gameplay *play)
                       FONT_ALIGN_CENTER, line);
     draw_text_shadow(RENDER_WIDTH / 2, 300, 18, JUDGE_MISS_COLOR,
                      FONT_ALIGN_CENTER, "DANCE GAUGE EMPTY");
-    draw_footer("CROSS: CONTINUE");
+    draw_footer("CROSS: CONTINUE   SELECT: SETTINGS");
 }
 
 static void draw_wrapped_centered(int start_y, int size, u32 color,
@@ -1338,6 +1342,8 @@ void render_message(const char *title, const char *detail, int show_continue)
     draw_title_plaque(title ? title : "", 25, COLOR_YELLOW);
     draw_wrapped_centered(178, 20, COLOR_WHITE, 520, detail ? detail : "");
     if (show_continue) {
-        draw_footer("CROSS / CIRCLE: CONTINUE");
+        draw_footer("CROSS / CIRCLE: CONTINUE   SELECT: SETTINGS");
+    } else {
+        draw_footer("SELECT: SETTINGS");
     }
 }

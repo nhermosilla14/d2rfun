@@ -100,6 +100,9 @@ playback and the song clock stay paused; the countdown is frozen too.
 - **Left / Right** changes its value.
 - **Circle** or **Select** closes Settings and returns to the previous screen.
 
+Footer hints show **SELECT: SETTINGS** across menus, gameplay, results, failure and
+message screens.
+
 Current settings:
 
 - **Countdown Time** (0–15 seconds, default 3 seconds): how long the GET READY countdown
