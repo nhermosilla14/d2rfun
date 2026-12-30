@@ -354,8 +354,8 @@ static void test_unsupported_symbols(void)
         "0001\n"
         ";";
     CHECK(parse_str(text, &chart) == SIM_OK);
-    CHECK(chart.note_count == 3);
-    CHECK(chart.skipped_symbols == 3);
+    CHECK(chart.note_count == 4);
+    CHECK(chart.skipped_symbols == 2);
     CHECK(chart.notes[0].lane == 0);
     CHECK_NEAR(chart.notes[0].time, 0.0f, 1e-6f);
     CHECK(chart.notes[0].kind == NOTE_KIND_TAP);
@@ -367,8 +367,15 @@ static void test_unsupported_symbols(void)
     CHECK(chart.notes[1].hold_state == HOLD_IDLE);
     CHECK(chart.notes[1].life == 0.0f);
     CHECK(chart.notes[1].offset == 0.0f);
-    CHECK(chart.notes[2].lane == 3);
-    CHECK_NEAR(chart.notes[2].time, 1.5f, 1e-6f);
+    CHECK(chart.notes[2].lane == 2);
+    CHECK(chart.notes[2].kind == NOTE_KIND_LIFT);
+    CHECK_NEAR(chart.notes[2].time, 1.0f, 1e-6f);
+    CHECK_NEAR(chart.notes[2].end_time, 1.0f, 1e-6f);
+    CHECK(chart.notes[2].state == NOTE_UNJUDGED);
+    CHECK(chart.notes[2].hold_state == HOLD_IDLE);
+    CHECK(chart.notes[3].lane == 3);
+    CHECK(chart.notes[3].kind == NOTE_KIND_TAP);
+    CHECK_NEAR(chart.notes[3].time, 1.5f, 1e-6f);
 }
 
 static void test_hold_parser_mapping(void)
@@ -836,6 +843,88 @@ static void test_fake_limit(void)
     CHECK(chart.notes[CHART_MAX_NOTES - 1].lane == 3);
 
     build_dense_fake_chart(text, sizeof text, CHART_MAX_NOTES / 4 + 1);
+    CHECK(parse_str(text, &chart) == SIM_ERR_TOO_MANY_NOTES);
+}
+
+static void test_lift_parser(void)
+{
+    const char *text =
+        "#TITLE:t;\n"
+        "#MUSIC:m.ogg;\n"
+        "#BPMS:0=120,4=240;\n"
+        "#STOPS:2=1.0;\n"
+        "#NOTES:dance-single::Easy:1:0,0,0,0,0:\n"
+        "L[3]000\n"
+        "2000\n"
+        "0L[8]00\n"
+        "3000\n"
+        ",\n"
+        "000L\n"
+        "1000\n"
+        "0000\n"
+        "0000\n"
+        ";";
+    CHECK(parse_str(text, &chart) == SIM_OK);
+    CHECK(chart.note_count == 5);
+    CHECK(chart.skipped_symbols == 0);
+
+    CHECK(chart.notes[0].kind == NOTE_KIND_LIFT);
+    CHECK(chart.notes[0].lane == 0);
+    CHECK(chart.notes[0].keysound_index == 3);
+    CHECK_NEAR(chart.notes[0].time, 0.0f, 1e-5f);
+    CHECK_NEAR(chart.notes[0].end_time, 0.0f, 1e-5f);
+    CHECK(chart.notes[0].state == NOTE_UNJUDGED);
+    CHECK(chart.notes[0].hold_state == HOLD_IDLE);
+
+    CHECK(chart.notes[1].kind == NOTE_KIND_HOLD);
+    CHECK(chart.notes[1].lane == 0);
+    CHECK_NEAR(chart.notes[1].time, 0.5f, 1e-5f);
+    CHECK_NEAR(chart.notes[1].end_time, 2.5f, 1e-5f);
+
+    CHECK(chart.notes[2].kind == NOTE_KIND_LIFT);
+    CHECK(chart.notes[2].lane == 1);
+    CHECK(chart.notes[2].keysound_index == 8);
+    CHECK_NEAR(chart.notes[2].time, 1.0f, 1e-5f);
+    CHECK_NEAR(chart.notes[2].end_time, 1.0f, 1e-5f);
+
+    CHECK(chart.notes[3].kind == NOTE_KIND_LIFT);
+    CHECK(chart.notes[3].lane == 3);
+    CHECK(chart.notes[3].keysound_index == -1);
+    CHECK_NEAR(chart.notes[3].time, 3.0f, 1e-5f);
+    CHECK_NEAR(chart.notes[3].end_time, 3.0f, 1e-5f);
+
+    CHECK(chart.notes[4].kind == NOTE_KIND_TAP);
+    CHECK(chart.notes[4].lane == 0);
+    CHECK_NEAR(chart.notes[4].time, 3.25f, 1e-5f);
+}
+
+static void build_dense_lift_chart(char *buf, size_t size, int measures)
+{
+    size_t used = 0;
+
+    used += (size_t)snprintf(buf + used, size - used,
+                             "#TITLE:t;#MUSIC:m.ogg;#BPMS:0=120;%s\n",
+                             NOTES_FIELD);
+    for (int m = 0; m < measures; m++) {
+        if (m > 0) {
+            used += (size_t)snprintf(buf + used, size - used, ",\n");
+        }
+        used += (size_t)snprintf(buf + used, size - used, "LLLL");
+    }
+    snprintf(buf + used, size - used, ";");
+}
+
+static void test_lift_limit(void)
+{
+    static char text[65536];
+
+    build_dense_lift_chart(text, sizeof text, CHART_MAX_NOTES / 4);
+    CHECK(parse_str(text, &chart) == SIM_OK);
+    CHECK(chart.note_count == CHART_MAX_NOTES);
+    CHECK(chart.notes[CHART_MAX_NOTES - 1].kind == NOTE_KIND_LIFT);
+    CHECK(chart.notes[CHART_MAX_NOTES - 1].lane == 3);
+
+    build_dense_lift_chart(text, sizeof text, CHART_MAX_NOTES / 4 + 1);
     CHECK(parse_str(text, &chart) == SIM_ERR_TOO_MANY_NOTES);
 }
 
@@ -1340,6 +1429,8 @@ int main(void)
     run_test("keysound_event_limit", test_keysound_event_limit);
     run_test("fake_parser", test_fake_parser);
     run_test("fake_limit", test_fake_limit);
+    run_test("lift_parser", test_lift_parser);
+    run_test("lift_limit", test_lift_limit);
     run_test("comments_crlf_and_final_line",
              test_comments_crlf_and_final_line);
     run_test("lowercase_tags_and_unknown_tags",

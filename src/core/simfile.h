@@ -145,12 +145,13 @@ typedef enum {
  * immediately (no whitespace) by a decimal `[n]` keysound suffix 0..32767.
  * Malformed or unterminated suffixes are consumed non-fatally and leave the
  * index -1. Column '0' is empty, '1' is a tap, '2' opens a hold, '4' opens a
- * roll, '3' closes the newest open hold or roll, 'F' is a fake decoration, and
- * 'K' adds an auto-keysound event. Suffixes on '0'/'3' are ignored. A '2' or
- * '4' replacing an earlier open head leaves the earlier head unclosed. After
- * all measures, unclosed or zero-length sustained notes are dropped and each
- * dropped head counts in skipped_symbols; unmatched '3' symbols count there
- * too. Any other symbol is skipped and counted in skipped_symbols. */
+ * roll, '3' closes the newest open hold or roll, 'F' is a fake decoration,
+ * 'L' is a lift, and 'K' adds an auto-keysound event. Suffixes on '0'/'3' are
+ * ignored. A '2' or '4' replacing an earlier open head leaves the earlier head
+ * unclosed. After all measures, unclosed or zero-length sustained notes are
+ * dropped and each dropped head counts in skipped_symbols; unmatched '3'
+ * symbols count there too. Any other symbol is skipped and counted in
+ * skipped_symbols. */
 SimError sim_parse(const char *text, size_t len, Chart *out);
 
 /* Parses every dance-single chart in text[0..len) into out[0..max_charts-1].

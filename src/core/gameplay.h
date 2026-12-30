@@ -19,10 +19,11 @@
 #define GAMEPLAY_SCORE_MAX 100000000
 #define GAMEPLAY_SCORE_Z 10000000
 
-/* Sustained-note life windows and maximum life. */
+/* Sustained-note life windows, maximum life and autoplay lift pre-hold. */
 #define GAMEPLAY_HOLD_WINDOW_SEC 0.25f
 #define GAMEPLAY_ROLL_WINDOW_SEC 0.50f
 #define HOLD_LIFE_MAX 1.0f
+#define GAMEPLAY_AUTOPLAY_LIFT_HOLD_SEC 0.20f
 
 typedef enum {
     JUDGE_MARVELOUS = 0,
@@ -73,6 +74,11 @@ typedef struct {
     int notes_total;
     int notes_judged;
     int fakes_total;
+    int mines_total;
+    int mines_hit;
+    int mines_avoided;
+    int lifts_total;
+    int lifts_hit;
     int sustained_total;
     int sustained_held;
     int sustained_letgo;
@@ -110,8 +116,9 @@ const char *judgement_name(int judgement);
 /* Resets the gameplay counters, sets the dance gauge to
  * GAMEPLAY_GAUGE_START, full_combo to 1, point_bonus_remaining to
  * GAMEPLAY_SCORE_MAX, clears sustained counters/clock, counts fakes_total and
- * sets notes_total/scoring_units using playable tap/hold/roll notes only
- * (fakes and keysound events are ignored). Every note of chart is marked
+ * lifts_total, leaves the reserved mine counters at 0, and sets
+ * notes_total/scoring_units using playable tap/hold/roll/lift notes only
+ * (fakes, mines and keysound events are ignored). Every note of chart is marked
  * unjudged with offset 0, life 0 and hold_state HOLD_IDLE. chart may be NULL
  * (empty session). */
 void gameplay_init(Gameplay *g, Chart *chart);
@@ -126,14 +133,14 @@ int gameplay_score_event(Gameplay *g, int weight, int eligible);
 /* Judges a press in lane at song time now.
  *
  * Any active roll in that lane first gets life reset to HOLD_LIFE_MAX, even if
- * the press judges no note. Then picks the earliest unjudged note of lane
- * whose time is >= now - 0.180f. If there is none, or that note's time is
- * > now + 0.180f, the press is ignored: -1 is returned and no note state
- * changes. Otherwise the note gets the judgement for |now - note.time|,
- * stores its signed offset (now - note.time), advances the per-note counts
- * and notes_judged, and the per-note judgement index is returned. A non-Miss
- * press on a sustained head sets it HOLD_ACTIVE with life HOLD_LIFE_MAX. Other
- * lanes are untouched.
+ * the press judges no note. Then picks the earliest unjudged tap, hold or roll
+ * note of lane whose time is >= now - 0.180f (lifts, fakes and mines are not
+ * press-judged). If there is none, or that note's time is > now + 0.180f, the
+ * press is ignored: -1 is returned and no note state changes. Otherwise the
+ * note gets the judgement for |now - note.time|, stores its signed offset
+ * (now - note.time), advances the per-note counts and notes_judged, and the
+ * per-note judgement index is returned. A non-Miss press on a sustained head
+ * sets it HOLD_ACTIVE with life HOLD_LIFE_MAX. Other lanes are untouched.
  *
  * Notes with exactly equal time form a row. When the last unresolved note on
  * that row is judged, the row is scored once with StepMania's
@@ -147,13 +154,23 @@ int gameplay_score_event(Gameplay *g, int weight, int eligible);
  * session are ignored (-1). */
 int gameplay_press(Gameplay *g, Chart *chart, int lane, float now);
 
-/* Marks as Miss every unjudged note whose time is strictly more than 0.180f
- * before now and writes the events oldest first. Missed notes store offset 0.
- * Each resolved row is scored once when its last note misses. At most max_out
- * misses are processed per call; the caller drains by calling again until it
- * returns 0. When out is NULL or max_out <= 0 nothing is processed and 0 is
- * returned. Returns the number of events written. Stops early once the dance
- * gauge reaches zero (failed); no misses are processed on a failed session. */
+/* Judges a fresh lane release at song time now. Finds the earliest unjudged
+ * lift note in lane whose time is >= now - 0.180f; if there is none or that
+ * time is > now + 0.180f, returns -1 with no state change. Otherwise applies
+ * the normal tap judgement for |now - note.time| (with boundary Miss clamped
+ * to Boo), stores offset, advances counts/notes_judged and row resolution, and
+ * increments lifts_hit for a non-Miss lift judgement. Only lift notes can be
+ * judged here. Presses on failed sessions are ignored (-1). */
+int gameplay_release(Gameplay *g, Chart *chart, int lane, float now);
+
+/* Marks as Miss every unjudged playable note whose time is strictly more than
+ * 0.180f before now and writes the events oldest first. Missed notes store
+ * offset 0. Each resolved row is scored once when its last note misses. At
+ * most max_out misses are processed per call; the caller drains by calling
+ * again until it returns 0. When out is NULL or max_out <= 0 nothing is
+ * processed and 0 is returned. Returns the number of events written. Stops
+ * early once the dance gauge reaches zero (failed); no misses are processed on
+ * a failed session. */
 int gameplay_advance(Gameplay *g, Chart *chart, float now, JudgementEvent *out,
                      int max_out);
 
@@ -193,14 +210,14 @@ int gameplay_all_judged(const Gameplay *g);
 int gameplay_check_finished(Gameplay *g, const Chart *chart, float now,
                             int audio_finished);
 
-/* Autoplay helper: for every unjudged head in chart order whose time is <=
- * now, presses its lane at the ideal note.time through the normal press path.
- * Active rolls with life below 0.5 are also re-pressed by resetting active
- * roll life directly without going through gameplay_press, so nearby notes
- * are not judged. When held_lanes_out is non-NULL it is initialised to 0, gets
- * a bit set for every active hold lane so callers keep those holds alive, and
- * gets the roll lane bit on a re-press frame for receptor feedback. Returns
- * the number of head and roll re-presses performed. */
+/* Autoplay helper: releases unjudged lifts whose time is <= now at their ideal
+ * note.time through gameplay_release, presses unjudged tap/hold/roll heads
+ * whose time is <= now at their ideal note.time, re-presses active rolls below
+ * 0.5 life directly, and keeps active hold lanes held. When held_lanes_out is
+ * non-NULL it is initialised to 0, gets active hold lanes (plus roll re-press
+ * frames), and pre-holds upcoming lift lanes within GAMEPLAY_AUTOPLAY_LIFT_HOLD_SEC
+ * unless an unjudged mine in that lane is nearby. Returns the number of presses,
+ * re-presses and lift releases performed. */
 int gameplay_autoplay(Gameplay *g, Chart *chart, float now,
                       uint8_t *held_lanes_out);
 

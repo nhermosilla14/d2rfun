@@ -30,6 +30,7 @@ static float g_lane_flash[SIM_LANES];
 static uint8_t g_hold_outcome[SIM_LANES];
 static float g_hold_flash[SIM_LANES];
 static uint32_t g_autoplay_held_input;
+static uint32_t g_prev_held_input;
 static int g_playing_song = -1;
 static int g_autoplay;
 static int g_gameplay_paused;
@@ -126,6 +127,7 @@ static void reset_hold_feedback(void)
         g_hold_flash[lane] = -1000.0f;
     }
     g_autoplay_held_input = 0;
+    g_prev_held_input = 0;
 }
 
 static void start_song(const SongEntry *song, Chart *chart)
@@ -383,7 +385,7 @@ static void update_pause_menu(uint32_t pressed)
     }
 }
 
-static void update_gameplay(uint32_t pressed, uint32_t held)
+static void update_gameplay(uint32_t pressed, uint32_t held, uint32_t released)
 {
     static const uint32_t lane_bits[SIM_LANES] = {
         INPUT_LEFT, INPUT_DOWN, INPUT_UP, INPUT_RIGHT
@@ -450,6 +452,14 @@ static void update_gameplay(uint32_t pressed, uint32_t held)
             }
         }
     }
+    for (lane = 0; lane < SIM_LANES; lane++) {
+        if (released & lane_bits[lane]) {
+            int judgement = gameplay_release(&g_gameplay, chart, lane, now);
+            if (judgement >= 0) {
+                g_lane_flash[lane] = now;
+            }
+        }
+    }
     for (;;) {
         int count = gameplay_advance(&g_gameplay, chart, now, events, 8);
         if (count <= 0) {
@@ -486,6 +496,9 @@ static void update_gameplay(uint32_t pressed, uint32_t held)
 
 void app_update(uint32_t pressed, uint32_t held)
 {
+    uint32_t released = g_prev_held_input & ~held;
+
+    g_prev_held_input = held;
     if (pressed & INPUT_SELECT) {
         if (g_settings_open) {
             close_settings();
@@ -568,7 +581,7 @@ void app_update(uint32_t pressed, uint32_t held)
         if (g_gameplay_paused) {
             update_pause_menu(pressed);
         } else {
-            update_gameplay(pressed, held);
+            update_gameplay(pressed, held, released);
         }
         break;
     case APP_RESULTS:

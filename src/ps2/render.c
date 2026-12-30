@@ -39,6 +39,8 @@
 #define ROLL_BODY_HIGHLIGHT RENDER_RGB(255, 214, 120)
 #define ROLL_BODY_EDGE RENDER_RGB(150, 88, 20)
 #define ROLL_BODY_BAND RENDER_RGB(126, 70, 14)
+#define LIFT_MARKER_LIGHT RENDER_RGB(80, 255, 190)
+#define LIFT_MARKER_DARK RENDER_RGB(30, 190, 140)
 
 #define JUDGE_MARVELOUS_COLOR RENDER_RGB(255, 214, 40)
 #define JUDGE_PERFECT_COLOR RENDER_RGB(120, 242, 255)
@@ -98,10 +100,11 @@
 
 #define RESULTS_SCORE_Y 194
 #define RESULTS_COMBO_Y 256
-#define RESULTS_LINES_Y 274
-#define RESULTS_LINE_STEP 16
-#define RESULTS_HELD_Y 370
-#define RESULTS_FULL_COMBO_Y 388
+#define RESULTS_LINES_Y 266
+#define RESULTS_LINE_STEP 15
+#define RESULTS_STATS_Y 356
+#define RESULTS_MINES_Y 372
+#define RESULTS_FULL_COMBO_Y 390
 
 /* Dance gauge slots measured from the HUD background. */
 #define GAUGE_SLOT_COUNT 19
@@ -839,6 +842,25 @@ static void draw_sustain_body(float center_x, float top, float bottom,
     }
 }
 
+static void draw_lift_marker(float arrow_x, float arrow_y)
+{
+    float center_x = arrow_x + (float)ARROW_SIZE * 0.5f;
+
+    for (int i = 0; i < 2; i++) {
+        float base_y = arrow_y - 4.0f - (float)i * 8.0f;
+
+        draw_solid_clipped(center_x - 18.0f, base_y, center_x - 6.0f,
+                           base_y + 3.0f, (float)PLAYFIELD_TOP,
+                           (float)PLAYFIELD_BOTTOM, LIFT_MARKER_DARK);
+        draw_solid_clipped(center_x + 6.0f, base_y, center_x + 18.0f,
+                           base_y + 3.0f, (float)PLAYFIELD_TOP,
+                           (float)PLAYFIELD_BOTTOM, LIFT_MARKER_DARK);
+        draw_solid_clipped(center_x - 6.0f, base_y - 3.0f, center_x + 6.0f,
+                           base_y, (float)PLAYFIELD_TOP,
+                           (float)PLAYFIELD_BOTTOM, LIFT_MARKER_LIGHT);
+    }
+}
+
 static void draw_hold_labels(const uint8_t *hold_outcome,
                              const float *hold_flash, float now)
 {
@@ -1030,6 +1052,7 @@ void render_gameplay(const char *title, const Chart *chart, const Gameplay *play
             if (note->kind != NOTE_KIND_TAP &&
                 note->kind != NOTE_KIND_HOLD &&
                 note->kind != NOTE_KIND_ROLL &&
+                note->kind != NOTE_KIND_LIFT &&
                 note->kind != NOTE_KIND_FAKE) {
                 continue;
             }
@@ -1050,6 +1073,9 @@ void render_gameplay(const char *title, const Chart *chart, const Gameplay *play
                                  (float)x, y, (float)ARROW_SIZE,
                                  (float)PLAYFIELD_TOP,
                                  (float)PLAYFIELD_BOTTOM, tex_full_color());
+            if (note->kind == NOTE_KIND_LIFT) {
+                draw_lift_marker((float)x, y);
+            }
         }
     }
 
@@ -1137,7 +1163,7 @@ void render_pause_menu(int selected)
 void render_results(const char *title, const Chart *chart, const Gameplay *play)
 {
     char song_title[80];
-    char line[48];
+    char line[64];
     char info[48];
     int y = RESULTS_LINES_Y;
     int index;
@@ -1175,17 +1201,25 @@ void render_results(const char *title, const Chart *chart, const Gameplay *play)
 
         snprintf(line, sizeof(line), "%s: %d", name ? name : "",
                  play ? play->counts[index] : 0);
-        draw_text_shadow(RENDER_WIDTH / 2, y, 17, g_judgement_colors[index],
+        draw_text_shadow(RENDER_WIDTH / 2, y, 15, g_judgement_colors[index],
                          FONT_ALIGN_CENTER, line);
         y += RESULTS_LINE_STEP;
     }
-    snprintf(line, sizeof(line), "Held: %d/%d",
+    snprintf(line, sizeof(line), "Held: %d/%d  Lifts: %d/%d  Fakes: %d",
              play ? play->sustained_held : 0,
-             play ? play->sustained_total : 0);
-    draw_text_shadow(RENDER_WIDTH / 2, RESULTS_HELD_Y, 17, COLOR_SOFT,
+             play ? play->sustained_total : 0,
+             play ? play->lifts_hit : 0,
+             play ? play->lifts_total : 0,
+             play ? play->fakes_total : 0);
+    draw_text_shadow(RENDER_WIDTH / 2, RESULTS_STATS_Y, 15, COLOR_SOFT,
+                     FONT_ALIGN_CENTER, line);
+    snprintf(line, sizeof(line), "Mines: %d hit  %d avoided",
+             play ? play->mines_hit : 0,
+             play ? play->mines_avoided : 0);
+    draw_text_shadow(RENDER_WIDTH / 2, RESULTS_MINES_Y, 15, COLOR_SOFT,
                      FONT_ALIGN_CENTER, line);
     if (play && play->notes_total > 0 && play->full_combo) {
-        draw_text_shadow(RENDER_WIDTH / 2, RESULTS_FULL_COMBO_Y, 17,
+        draw_text_shadow(RENDER_WIDTH / 2, RESULTS_FULL_COMBO_Y, 15,
                          COLOR_YELLOW, FONT_ALIGN_CENTER, "FULL COMBO");
     }
     draw_footer("CROSS: CONTINUE   SELECT: SETTINGS");

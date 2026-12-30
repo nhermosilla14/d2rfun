@@ -471,7 +471,7 @@ static SimError parse_measure(Chart *out, const char *begin, const char *end,
                 } else {
                     out->skipped_symbols++;
                 }
-            } else if (sym == 'F') {
+            } else if (sym == 'F' || sym == 'L') {
                 note = append_note(out);
                 if (note == NULL) {
                     return SIM_ERR_TOO_MANY_NOTES;
@@ -479,7 +479,7 @@ static SimError parse_measure(Chart *out, const char *begin, const char *end,
                 note->time = beat;
                 note->end_time = beat;
                 note->lane = (uint8_t)col;
-                note->kind = NOTE_KIND_FAKE;
+                note->kind = sym == 'F' ? NOTE_KIND_FAKE : NOTE_KIND_LIFT;
                 note->keysound_index = keysound;
             } else if (sym == 'K') {
                 SimError err = append_keysound_event(out, beat, keysound);
