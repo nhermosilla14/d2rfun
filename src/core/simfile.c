@@ -9,6 +9,12 @@ typedef struct {
     const char *end;
 } Cursor;
 
+typedef struct {
+    char symbol[4];
+    int16_t keysound[4];
+    int count;
+} Row;
+
 static bool is_space(char ch)
 {
     return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == '\v' ||
@@ -260,45 +266,100 @@ static SimError add_stop(Chart *out, float beat, float seconds)
     return SIM_OK;
 }
 
+/* Parses the body of a bracket keysound suffix after the opening '['. A
+ * malformed or unterminated suffix consumes through ']' or end of row and
+ * yields -1 without failing the chart. */
+static int16_t parse_keysound_suffix(const char **cursor, const char *end)
+{
+    const char *q = *cursor;
+    int value = 0;
+    bool digits = false;
+    bool valid = true;
+    bool closed = false;
+
+    while (q < end) {
+        char ch = *q++;
+
+        if (ch == ']') {
+            closed = true;
+            break;
+        }
+        if (ch < '0' || ch > '9') {
+            valid = false;
+            continue;
+        }
+        if (!valid) {
+            continue;
+        }
+        digits = true;
+        int digit = ch - '0';
+        if (value > (32767 - digit) / 10) {
+            valid = false;
+        } else {
+            value = value * 10 + digit;
+        }
+    }
+    *cursor = q;
+    if (closed && valid && digits) {
+        return (int16_t)value;
+    }
+    return -1;
+}
+
 /* Reads the next non-empty row of a raw measure, stripping whitespace and //
- * comments. Returns false at end of the measure; *too_long is set when the
- * row has more than 4 symbols. */
-static bool next_row(Cursor *cur, char row[4], int *row_len, bool *too_long)
+ * comments and parsing optional immediate [n] keysound suffixes. Returns
+ * false at end of the measure; *too_long is set when the row has more than 4
+ * symbol columns. */
+static bool next_row(Cursor *cur, Row *row, bool *too_long)
 {
     *too_long = false;
+    row->count = 0;
     while (cur->p < cur->end) {
         const char *line_start = cur->p;
         const char *line_end = line_start;
+        const char *eff_end;
+        const char *q;
+
         while (line_end < cur->end && *line_end != '\n') {
             line_end++;
         }
-        const char *eff_end = line_end;
-        for (const char *q = line_start; q + 1 < line_end; q++) {
+        eff_end = line_end;
+        for (q = line_start; q + 1 < line_end; q++) {
             if (q[0] == '/' && q[1] == '/') {
                 eff_end = q;
                 break;
             }
         }
         cur->p = (line_end < cur->end) ? line_end + 1 : cur->end;
-        int n = 0;
-        for (const char *q = line_start; q < eff_end; q++) {
-            if (is_space(*q)) {
-                continue;
+
+        q = line_start;
+        while (q < eff_end) {
+            char sym;
+            int16_t keysound = -1;
+
+            while (q < eff_end && is_space(*q)) {
+                q++;
             }
-            if (n < 4) {
-                row[n] = *q;
+            if (q >= eff_end) {
+                break;
             }
-            n++;
+            if (row->count >= 4) {
+                *too_long = true;
+                row->count = 0;
+                return true;
+            }
+            sym = *q++;
+            if (q < eff_end && *q == '[') {
+                q++;
+                keysound = parse_keysound_suffix(&q, eff_end);
+            }
+            row->symbol[row->count] = sym;
+            row->keysound[row->count] = keysound;
+            row->count++;
         }
-        if (n == 0) {
+        if (row->count == 0) {
             continue;
         }
-        if (n > 4) {
-            *too_long = true;
-            *row_len = 0;
-            return true;
-        }
-        *row_len = n;
         return true;
     }
     return false;
@@ -333,19 +394,31 @@ static Note *append_note(Chart *out)
     note->state = NOTE_UNJUDGED;
     note->kind = NOTE_KIND_TAP;
     note->hold_state = HOLD_IDLE;
+    note->keysound_index = -1;
     return note;
+}
+
+static SimError append_keysound_event(Chart *out, float beat, int16_t index)
+{
+    if (out->keysound_event_count >= SIM_MAX_KEYSOUND_EVENTS) {
+        return SIM_ERR_TOO_MANY_EVENTS;
+    }
+    KeySoundEvent *event = &out->keysound_events[out->keysound_event_count++];
+
+    event->time = beat;
+    event->index = index;
+    return SIM_OK;
 }
 
 static SimError parse_measure(Chart *out, const char *begin, const char *end,
                               int measure, int open_heads[SIM_LANES])
 {
-    char row[4];
-    int row_len = 0;
+    Row row;
     bool too_long = false;
 
     Cursor count_cur = { begin, end };
     int rows = 0;
-    while (next_row(&count_cur, row, &row_len, &too_long)) {
+    while (next_row(&count_cur, &row, &too_long)) {
         if (too_long) {
             return SIM_ERR_SYNTAX;
         }
@@ -359,10 +432,11 @@ static SimError parse_measure(Chart *out, const char *begin, const char *end,
     float step = 4.0f / (float)rows;
     Cursor emit_cur = { begin, end };
     int index = 0;
-    while (next_row(&emit_cur, row, &row_len, &too_long)) {
+    while (next_row(&emit_cur, &row, &too_long)) {
         float beat = measure_beat + (float)index * step;
-        for (int col = 0; col < row_len; col++) {
-            char sym = row[col];
+        for (int col = 0; col < row.count; col++) {
+            char sym = row.symbol[col];
+            int16_t keysound = row.keysound[col];
             Note *note;
 
             if (sym == '0') {
@@ -378,6 +452,7 @@ static SimError parse_measure(Chart *out, const char *begin, const char *end,
                 note->end_time = beat;
                 note->lane = (uint8_t)col;
                 note->kind = NOTE_KIND_TAP;
+                note->keysound_index = keysound;
             } else if (sym == '2' || sym == '4') {
                 note = append_note(out);
                 if (note == NULL) {
@@ -387,6 +462,7 @@ static SimError parse_measure(Chart *out, const char *begin, const char *end,
                 note->end_time = -1.0f;
                 note->lane = (uint8_t)col;
                 note->kind = sym == '2' ? NOTE_KIND_HOLD : NOTE_KIND_ROLL;
+                note->keysound_index = keysound;
                 open_heads[col] = out->note_count - 1;
             } else if (sym == '3') {
                 if (open_heads[col] >= 0) {
@@ -394,6 +470,24 @@ static SimError parse_measure(Chart *out, const char *begin, const char *end,
                     open_heads[col] = -1;
                 } else {
                     out->skipped_symbols++;
+                }
+            } else if (sym == 'F' || sym == 'L' || sym == 'M') {
+                note = append_note(out);
+                if (note == NULL) {
+                    return SIM_ERR_TOO_MANY_NOTES;
+                }
+                note->time = beat;
+                note->end_time = beat;
+                note->lane = (uint8_t)col;
+                note->kind = sym == 'F' ? NOTE_KIND_FAKE
+                            : sym == 'L' ? NOTE_KIND_LIFT
+                                         : NOTE_KIND_MINE;
+                note->keysound_index = keysound;
+            } else if (sym == 'K') {
+                SimError err = append_keysound_event(out, beat, keysound);
+
+                if (err != SIM_OK) {
+                    return err;
                 }
             } else {
                 out->skipped_symbols++;
@@ -431,7 +525,7 @@ static SimError parse_note_data(Chart *out, const char *begin, const char *end)
     for (int i = 0; i < out->note_count; i++) {
         Note *note = &out->notes[i];
 
-        if (note->kind != NOTE_KIND_TAP &&
+        if ((note->kind == NOTE_KIND_HOLD || note->kind == NOTE_KIND_ROLL) &&
             (note->end_time < 0.0f || note->end_time <= note->time)) {
             out->skipped_symbols++;
             continue;
@@ -666,6 +760,24 @@ static SimError parse_song(const char *text, size_t len, Chart *out,
                     return err;
                 }
             }
+        } else if (span_equals_ci(name_begin, name_end, "keysounds")) {
+            Cursor ks_cur = { value_begin, value_end };
+            char token[SIM_KEYSOUND_NAME_LEN];
+            bool too_long = false;
+
+            while (next_segment(&ks_cur, token, sizeof token, &too_long)) {
+                size_t length;
+
+                if (token[0] == '\0') {
+                    continue;
+                }
+                if (out[0].keysound_file_count >= SIM_MAX_KEYSOUNDS) {
+                    continue;
+                }
+                int index = out[0].keysound_file_count++;
+                length = strlen(token) + 1;
+                memcpy(out[0].keysound_files[index], token, length);
+            }
         } else if (span_equals_ci(name_begin, name_end, "notes")) {
             SimError err = parse_notes_block(out, max_charts, &count,
                                              value_begin, value_end);
@@ -697,6 +809,9 @@ static SimError parse_song(const char *text, size_t len, Chart *out,
         memcpy(chart->bpms, out[0].bpms, sizeof chart->bpms);
         chart->stop_count = out[0].stop_count;
         memcpy(chart->stops, out[0].stops, sizeof chart->stops);
+        memcpy(chart->keysound_files, out[0].keysound_files,
+               sizeof chart->keysound_files);
+        chart->keysound_file_count = out[0].keysound_file_count;
     }
     for (index = 0; index < count; index++) {
         Chart *chart = &out[index];
@@ -706,6 +821,11 @@ static SimError parse_song(const char *text, size_t len, Chart *out,
 
             entry->time = chart_beat_to_time(chart, entry->time);
             entry->end_time = chart_beat_to_time(chart, entry->end_time);
+        }
+        for (int event = 0; event < chart->keysound_event_count; event++) {
+            KeySoundEvent *entry = &chart->keysound_events[event];
+
+            entry->time = chart_beat_to_time(chart, entry->time);
         }
     }
     sort_charts(out, count);

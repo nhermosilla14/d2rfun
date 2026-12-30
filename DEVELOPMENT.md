@@ -129,9 +129,13 @@ then runs the Python unittest suite.
   `#MUSIC` basename, offset sign, BPM segments, stops, row counts, chords, sustained-note
   parsing (`2`/`4` heads and `3` tails across rows/measures/BPM/stops, shared hold/roll
   tails, lane open-head replacement, unmatched `3` and dropped unclosed heads, in-place
-  compaction order, `skipped_symbols`), comments and CRLF, difficulty/meter headers,
-  multi-chart parsing with copied metadata and difficulty ordering, chart limits, error
-  codes and fixed limits.
+  compaction order, `skipped_symbols`), fake, lift and mine note parsing/order/limits,
+  bracket-aware row tokenizer and `[n]` keysound suffixes on all note symbols (valid,
+  malformed, overflow, unterminated, suffix-on-`0`/`3`, 4-column limit with suffixes), `K`
+  auto-keysound events with BPM/stop time mapping and event limit, `#KEYSOUNDS`
+  trimming/empty/excess/absent/copying across charts, comments and CRLF, difficulty/meter
+  headers, multi-chart parsing with copied metadata and difficulty ordering, chart limits,
+  error codes and fixed limits.
 - `tests/host/test_gameplay.c` covers gameplay rules: judgement windows, names,
   StepMania point weights and gauge deltas, row grouping and chord resolution (largest
   signed offset, Miss overrides), press handling (earliest-note priority, lane isolation,
@@ -144,9 +148,17 @@ then runs the Python unittest suite.
   roll head activation, 0.5 s decay even while held, roll re-press sustain without tap
   counts/combo, missed-roll pending/tail outcome, simultaneous hold+roll independence,
   event-output capacity, Let Go failure stopping updates, sustained scoring units and
-  tail-grace finish deferral, autoplay with held lane masks and roll re-presses, the finish
-  predicate, autoplay over parsed and constructed tap charts, and reset on
-  `gameplay_init`.
+  tail-grace finish deferral, autoplay with held lane masks and roll re-presses, fake
+  exclusion from notes/scoring/rows/finish/autoplay, `fakes_total` counting/reset,
+  keysound-only chart metadata ignored by gameplay, lift release-only judgement across all
+  timing windows, press-ignored lifts, release outside-window/Miss behavior, lift
+  row/chord/scoring-unit/combo/gauge/full-combo contributions, `lifts_total`/`lifts_hit`,
+  autoplay lift pre-hold mask and ideal-time releases, lift finish/tail grace, mine press
+  hit windows/nearest/tie selection, press consumption, -160 gauge hit/failure stopping
+  updates, held-crossing and avoidance windows, chord/lane independence, update capacity
+  and NULL output, mine finish/tail grace, autoplay mine avoidance, synthetic autoplay
+  press conflicts, and mine/fake/lift counter resets on `gameplay_init`; plus the finish
+  predicate, autoplay over parsed and constructed tap charts, and reset behavior.
 - `tests/host/test_wav.c` covers the WAV header validator: canonical headers with 44100 and
   48000 Hz sample rates, unknown chunks and odd-size padding, `fmt ` after `data`, prefix
   buffers where the data payload extends past the buffer, unsupported formats and
@@ -207,7 +219,7 @@ separate from the desktop. It needs `xvfb-run`/`Xvfb` and Mesa software GL. The 
 `D2R_E2E_RENDERER` environment variable appends a `[EmuCore/GS] Renderer` override to the
 per-scenario PCSX2 config.
 
-`make test-e2e` uses `.venv/bin/python` when it exists. By default it runs fourteen scenarios
+`make test-e2e` uses `.venv/bin/python` when it exists. By default it runs fifteen scenarios
 in order, each with its own FAT32 USB image and `D2R/TEST.TXT` pointing at a scenario in
 the game:
 
@@ -256,11 +268,21 @@ the game:
   to results (`score=100000000`, `max_combo=4`, `marvelous=4`) and back to the song list,
   exercising streaming decode, resampling and prebuffering.
 - `sustained`: stages an unconverted `Sustain` folder with a 7 s WAV and an Easy chart
-  containing a hold (`2` at beat 0, `3` at beat 3), four tap rows, and a roll (`4` at beat
-  8, `3` at beat 11); autoplay reaches results and the test asserts the song list ->
-  difficulty -> gameplay -> results -> song list sequence with `score=100000000`,
-  `max_combo=6`, `marvelous=6`, all other tap counts 0, `holds=2`, `held=2`, `letgo=0`,
-  `missed=0` and `full_combo=1`.
+  containing a hold (`2` at beat 0, `3` at beat 3), four tap rows, a roll (`4` at beat 8,
+  `3` at beat 11), a decorative fake in the hold row, `#KEYSOUNDS:click.wav`, `[0]` note
+  suffixes and a `K` event; autoplay reaches results and the test asserts the song list ->
+  difficulty -> gameplay -> results -> song list sequence with unchanged
+  `score=100000000`, `max_combo=6`, `marvelous=6`, all other tap counts 0, `holds=2`,
+  `held=2`, `letgo=0`, `missed=0` and `full_combo=1` (with zero mines/lifts and `fakes=1`
+  logged).
+- `specials`: stages an unconverted `Specials` folder with a 5 s WAV, `#KEYSOUNDS` metadata
+  and an Easy chart containing a tap, lift, mine and fake in measure 1 plus four tap rows
+  (with a keysound suffix and `K` event) in measure 2; autoplay releases the lift at its
+  ideal time and avoids the mine, and the test asserts the song list -> difficulty ->
+  gameplay -> results -> song list sequence with `score=100000000`, `max_combo=6`,
+  `marvelous=6`, all other tap counts 0, `holds=0`, `held=0`, `letgo=0`, `missed=0`,
+  `full_combo=1`, `mines=1`, `mine_hits=0`, `mines_avoided=1`, `lifts=1`, `lift_hits=1`
+  and `fakes=1`.
 - `pause`: autoplays `Alpha`, waits for the song clock to pass 0.5 s (after the countdown),
   opens the pause menu with Start, verifies the song clock is frozen while paused, resumes and checks the clock advances, pauses again and selects
   Restart to check the clock resets near zero, then pauses again and selects Exit to return

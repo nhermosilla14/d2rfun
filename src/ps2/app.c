@@ -29,7 +29,9 @@ static Gameplay g_gameplay;
 static float g_lane_flash[SIM_LANES];
 static uint8_t g_hold_outcome[SIM_LANES];
 static float g_hold_flash[SIM_LANES];
+static float g_mine_flash[SIM_LANES];
 static uint32_t g_autoplay_held_input;
+static uint32_t g_prev_held_input;
 static int g_playing_song = -1;
 static int g_autoplay;
 static int g_gameplay_paused;
@@ -124,8 +126,10 @@ static void reset_hold_feedback(void)
     for (int lane = 0; lane < SIM_LANES; lane++) {
         g_hold_outcome[lane] = HOLD_OUTCOME_NONE;
         g_hold_flash[lane] = -1000.0f;
+        g_mine_flash[lane] = -1000.0f;
     }
     g_autoplay_held_input = 0;
+    g_prev_held_input = 0;
 }
 
 static void start_song(const SongEntry *song, Chart *chart)
@@ -383,13 +387,14 @@ static void update_pause_menu(uint32_t pressed)
     }
 }
 
-static void update_gameplay(uint32_t pressed, uint32_t held)
+static void update_gameplay(uint32_t pressed, uint32_t held, uint32_t released)
 {
     static const uint32_t lane_bits[SIM_LANES] = {
         INPUT_LEFT, INPUT_DOWN, INPUT_UP, INPUT_RIGHT
     };
     JudgementEvent events[8];
     HoldEvent hold_events[8];
+    MineEvent mine_events[8];
     Chart *chart = app_chart();
     uint8_t lane_mask = 0;
     float now;
@@ -445,6 +450,17 @@ static void update_gameplay(uint32_t pressed, uint32_t held)
     for (lane = 0; lane < SIM_LANES; lane++) {
         if (pressed & lane_bits[lane]) {
             int judgement = gameplay_press(&g_gameplay, chart, lane, now);
+
+            if (judgement == GAMEPLAY_MINE_HIT_RESULT) {
+                g_mine_flash[lane] = now;
+            } else if (judgement >= 0) {
+                g_lane_flash[lane] = now;
+            }
+        }
+    }
+    for (lane = 0; lane < SIM_LANES; lane++) {
+        if (released & lane_bits[lane]) {
+            int judgement = gameplay_release(&g_gameplay, chart, lane, now);
             if (judgement >= 0) {
                 g_lane_flash[lane] = now;
             }
@@ -472,6 +488,19 @@ static void update_gameplay(uint32_t pressed, uint32_t held)
             }
         }
     }
+    {
+        int mine_count = gameplay_update_mines(&g_gameplay, chart, now,
+                                               lane_mask, mine_events, 8);
+
+        for (int i = 0; i < mine_count; i++) {
+            uint8_t lane_index = mine_events[i].lane;
+
+            if (lane_index < SIM_LANES &&
+                mine_events[i].outcome == MINE_OUTCOME_HIT) {
+                g_mine_flash[lane_index] = mine_events[i].time;
+            }
+        }
+    }
     if (gameplay_failed(&g_gameplay)) {
         audio_stop();
         g_state = APP_FAILED;
@@ -486,6 +515,9 @@ static void update_gameplay(uint32_t pressed, uint32_t held)
 
 void app_update(uint32_t pressed, uint32_t held)
 {
+    uint32_t released = g_prev_held_input & ~held;
+
+    g_prev_held_input = held;
     if (pressed & INPUT_SELECT) {
         if (g_settings_open) {
             close_settings();
@@ -568,7 +600,7 @@ void app_update(uint32_t pressed, uint32_t held)
         if (g_gameplay_paused) {
             update_pause_menu(pressed);
         } else {
-            update_gameplay(pressed, held);
+            update_gameplay(pressed, held, released);
         }
         break;
     case APP_RESULTS:
@@ -671,6 +703,11 @@ const uint8_t *app_hold_outcome(void)
 const float *app_hold_flash(void)
 {
     return g_hold_flash;
+}
+
+const float *app_mine_flash(void)
+{
+    return g_mine_flash;
 }
 
 uint32_t app_autoplay_held(void)

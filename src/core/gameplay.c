@@ -37,6 +37,23 @@ static int chart_note_count(const Chart *chart)
     return count;
 }
 
+static int is_playable_note(const Note *note)
+{
+    return note->kind == NOTE_KIND_TAP || note->kind == NOTE_KIND_HOLD ||
+           note->kind == NOTE_KIND_ROLL || note->kind == NOTE_KIND_LIFT;
+}
+
+static int is_pressable_note(const Note *note)
+{
+    return note->kind == NOTE_KIND_TAP || note->kind == NOTE_KIND_HOLD ||
+           note->kind == NOTE_KIND_ROLL;
+}
+
+static int is_sustained_note(const Note *note)
+{
+    return note->kind == NOTE_KIND_HOLD || note->kind == NOTE_KIND_ROLL;
+}
+
 static int count_scoring_units(const Chart *chart)
 {
     int count = chart_note_count(chart);
@@ -45,7 +62,13 @@ static int count_scoring_units(const Chart *chart)
     for (int i = 0; i < count; i++) {
         int seen = 0;
 
+        if (!is_playable_note(&chart->notes[i])) {
+            continue;
+        }
         for (int j = 0; j < i; j++) {
+            if (!is_playable_note(&chart->notes[j])) {
+                continue;
+            }
             if (chart->notes[j].time == chart->notes[i].time) {
                 seen = 1;
                 break;
@@ -124,7 +147,7 @@ static void resolve_row(Gameplay *g, Chart *chart, float row_time, float now)
         Note *note = &chart->notes[i];
         int note_result;
 
-        if (note->time != row_time) {
+        if (!is_playable_note(note) || note->time != row_time) {
             continue;
         }
         note_result = note_judgement(note);
@@ -181,7 +204,7 @@ static int apply_note_judgement(Gameplay *g, Chart *chart, int index,
 
     note->state = (uint8_t)(judgement + 1);
     note->offset = offset;
-    if (note->kind != NOTE_KIND_TAP) {
+    if (is_sustained_note(note)) {
         if (judgement == JUDGE_MISS) {
             note->hold_state = HOLD_PENDING_MISS;
             note->life = 0.0f;
@@ -212,6 +235,8 @@ void gameplay_init(Gameplay *g, Chart *chart)
         return;
     }
     int count = chart_note_count(chart);
+    int playable = 0;
+
     for (int i = 0; i < count; i++) {
         Note *note = &chart->notes[i];
 
@@ -219,11 +244,20 @@ void gameplay_init(Gameplay *g, Chart *chart)
         note->offset = 0.0f;
         note->life = 0.0f;
         note->hold_state = HOLD_IDLE;
-        if (note->kind != NOTE_KIND_TAP) {
+        if (is_sustained_note(note)) {
             g->sustained_total++;
+        } else if (note->kind == NOTE_KIND_FAKE) {
+            g->fakes_total++;
+        } else if (note->kind == NOTE_KIND_LIFT) {
+            g->lifts_total++;
+        } else if (note->kind == NOTE_KIND_MINE) {
+            g->mines_total++;
+        }
+        if (is_playable_note(note)) {
+            playable++;
         }
     }
-    g->notes_total = count;
+    g->notes_total = playable;
     g->scoring_units = count_scoring_units(chart) + g->sustained_total;
 }
 
@@ -242,6 +276,45 @@ static void reset_active_roll_life(Chart *chart, int lane)
     }
 }
 
+static void hit_mine(Gameplay *g, Note *note)
+{
+    note->state = NOTE_MINE_HIT;
+    g->mines_hit++;
+    g->gauge += GAMEPLAY_MINE_GAUGE_DELTA;
+    if (g->gauge <= 0) {
+        g->gauge = 0;
+        g->failed = 1;
+        g->finished = 1;
+    }
+}
+
+static int find_mine_in_window(const Chart *chart, int lane, float now)
+{
+    int count = chart_note_count(chart);
+    int best = -1;
+    float best_diff = 0.0f;
+
+    for (int i = 0; i < count; i++) {
+        const Note *note = &chart->notes[i];
+        float diff;
+
+        if (note->kind != NOTE_KIND_MINE || note->lane != (uint8_t)lane ||
+            note->state != NOTE_UNJUDGED) {
+            continue;
+        }
+        diff = fabsf(now - note->time);
+        if (!(diff <= GAMEPLAY_MINE_WINDOW_SEC)) {
+            continue;
+        }
+        if (best < 0 || diff < best_diff ||
+            (diff == best_diff && note->time < chart->notes[best].time)) {
+            best = i;
+            best_diff = diff;
+        }
+    }
+    return best;
+}
+
 int gameplay_press(Gameplay *g, Chart *chart, int lane, float now)
 {
     if (g == NULL || chart == NULL || g->failed) {
@@ -252,11 +325,18 @@ int gameplay_press(Gameplay *g, Chart *chart, int lane, float now)
     }
     reset_active_roll_life(chart, lane);
     int count = chart_note_count(chart);
+    int mine = find_mine_in_window(chart, lane, now);
+
+    if (mine >= 0) {
+        hit_mine(g, &chart->notes[mine]);
+        return GAMEPLAY_MINE_HIT_RESULT;
+    }
     float window = JUDGEMENT_RULES[JUDGE_BOO].window;
     int best = -1;
     for (int i = 0; i < count; i++) {
         const Note *note = &chart->notes[i];
-        if (note->lane != (uint8_t)lane || note->state != NOTE_UNJUDGED) {
+        if (!is_pressable_note(note) || note->lane != (uint8_t)lane ||
+            note->state != NOTE_UNJUDGED) {
             continue;
         }
         if (!(note->time >= now - window)) {
@@ -281,13 +361,60 @@ int gameplay_press(Gameplay *g, Chart *chart, int lane, float now)
     return apply_note_judgement(g, chart, best, judgement, offset, now);
 }
 
+int gameplay_release(Gameplay *g, Chart *chart, int lane, float now)
+{
+    if (g == NULL || chart == NULL || g->failed) {
+        return -1;
+    }
+    if (lane < 0 || lane >= SIM_LANES) {
+        return -1;
+    }
+    int count = chart_note_count(chart);
+    float window = JUDGEMENT_RULES[JUDGE_BOO].window;
+    int best = -1;
+
+    for (int i = 0; i < count; i++) {
+        const Note *note = &chart->notes[i];
+
+        if (note->kind != NOTE_KIND_LIFT || note->lane != (uint8_t)lane ||
+            note->state != NOTE_UNJUDGED) {
+            continue;
+        }
+        if (!(note->time >= now - window)) {
+            continue;
+        }
+        if (best < 0 || note->time < chart->notes[best].time) {
+            best = i;
+        }
+    }
+    if (best < 0) {
+        return -1;
+    }
+    Note *note = &chart->notes[best];
+    if (!(note->time <= now + window)) {
+        return -1;
+    }
+    float offset = now - note->time;
+    int judgement = judgement_for_error(offset);
+
+    if (judgement == JUDGE_MISS) {
+        judgement = JUDGE_BOO;
+    }
+    int result = apply_note_judgement(g, chart, best, judgement, offset, now);
+
+    if (judgement != JUDGE_MISS) {
+        g->lifts_hit++;
+    }
+    return result;
+}
+
 static int find_oldest_miss(const Chart *chart, float now, float window)
 {
     int count = chart_note_count(chart);
     int best = -1;
     for (int i = 0; i < count; i++) {
         const Note *note = &chart->notes[i];
-        if (note->state != NOTE_UNJUDGED) {
+        if (!is_playable_note(note) || note->state != NOTE_UNJUDGED) {
             continue;
         }
         if (!(now - note->time > window)) {
@@ -362,7 +489,7 @@ int gameplay_update_holds(Gameplay *g, Chart *chart, float now,
         Note *note = &chart->notes[i];
         uint8_t lane_bit;
 
-        if (note->kind == NOTE_KIND_TAP) {
+        if (!is_sustained_note(note)) {
             continue;
         }
         if (note->hold_state == HOLD_PENDING_MISS) {
@@ -426,6 +553,57 @@ int gameplay_update_holds(Gameplay *g, Chart *chart, float now,
     return written;
 }
 
+static void append_mine_event(MineEvent *out, int max_out, int *written,
+                              uint8_t lane, uint8_t outcome, float now)
+{
+    if (out == NULL || *written >= max_out) {
+        return;
+    }
+    out[*written].lane = lane;
+    out[*written].outcome = outcome;
+    out[*written].time = now;
+    (*written)++;
+}
+
+int gameplay_update_mines(Gameplay *g, Chart *chart, float now,
+                          uint8_t held_lanes, MineEvent *out, int max_out)
+{
+    if (g == NULL || chart == NULL || g->failed) {
+        return 0;
+    }
+    int count = chart_note_count(chart);
+    int written = 0;
+
+    for (int i = 0; i < count; i++) {
+        Note *note = &chart->notes[i];
+        uint8_t lane_bit;
+
+        if (note->kind != NOTE_KIND_MINE ||
+            note->state != NOTE_UNJUDGED) {
+            continue;
+        }
+        lane_bit = note->lane < SIM_LANES
+                       ? (uint8_t)(1u << note->lane)
+                       : (uint8_t)0;
+        if (lane_bit != 0 && (held_lanes & lane_bit) != 0 &&
+            now >= note->time &&
+            now - note->time <= GAMEPLAY_MINE_WINDOW_SEC) {
+            hit_mine(g, note);
+            append_mine_event(out, max_out, &written, note->lane,
+                              MINE_OUTCOME_HIT, now);
+            if (g->failed) {
+                break;
+            }
+        } else if (now - note->time > GAMEPLAY_MINE_WINDOW_SEC) {
+            note->state = NOTE_MINE_AVOIDED;
+            g->mines_avoided++;
+            append_mine_event(out, max_out, &written, note->lane,
+                              MINE_OUTCOME_AVOIDED, now);
+        }
+    }
+    return written;
+}
+
 int gameplay_holds_resolved(const Gameplay *g, const Chart *chart)
 {
     if (g == NULL) {
@@ -438,12 +616,35 @@ int gameplay_holds_resolved(const Gameplay *g, const Chart *chart)
     for (int i = 0; i < count; i++) {
         const Note *note = &chart->notes[i];
 
-        if (note->kind == NOTE_KIND_TAP) {
+        if (!is_sustained_note(note)) {
             continue;
         }
         if (note->hold_state != HOLD_HELD &&
             note->hold_state != HOLD_LETGO &&
             note->hold_state != HOLD_MISSED) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int gameplay_mines_resolved(const Gameplay *g, const Chart *chart)
+{
+    if (g == NULL) {
+        return 0;
+    }
+    if (chart == NULL) {
+        return 1;
+    }
+    int count = chart_note_count(chart);
+    for (int i = 0; i < count; i++) {
+        const Note *note = &chart->notes[i];
+
+        if (note->kind != NOTE_KIND_MINE) {
+            continue;
+        }
+        if (note->state != NOTE_MINE_HIT &&
+            note->state != NOTE_MINE_AVOIDED) {
             return 0;
         }
     }
@@ -469,30 +670,29 @@ int gameplay_check_finished(Gameplay *g, const Chart *chart, float now,
     if (g->finished) {
         return 1;
     }
-    if (!gameplay_all_judged(g) || !gameplay_holds_resolved(g, chart)) {
+    if (!gameplay_all_judged(g) || !gameplay_holds_resolved(g, chart) ||
+        !gameplay_mines_resolved(g, chart)) {
         return 0;
     }
     float last_note_time = 0.0f;
     if (chart != NULL) {
         int count = chart_note_count(chart);
-        if (count > 0) {
-            const Note *first = &chart->notes[0];
+        int found = 0;
 
-            last_note_time = first->time;
-            if (first->kind != NOTE_KIND_TAP &&
-                first->end_time > last_note_time) {
-                last_note_time = first->end_time;
+        for (int i = 0; i < count; i++) {
+            const Note *note = &chart->notes[i];
+
+            if (!is_playable_note(note) &&
+                note->kind != NOTE_KIND_MINE) {
+                continue;
             }
-            for (int i = 1; i < count; i++) {
-                const Note *note = &chart->notes[i];
-
-                if (note->time > last_note_time) {
-                    last_note_time = note->time;
-                }
-                if (note->kind != NOTE_KIND_TAP &&
-                    note->end_time > last_note_time) {
-                    last_note_time = note->end_time;
-                }
+            if (!found || note->time > last_note_time) {
+                last_note_time = note->time;
+                found = 1;
+            }
+            if (is_sustained_note(note) &&
+                note->end_time > last_note_time) {
+                last_note_time = note->end_time;
             }
         }
     }
@@ -500,6 +700,26 @@ int gameplay_check_finished(Gameplay *g, const Chart *chart, float now,
         g->finished = 1;
     }
     return g->finished;
+}
+
+static int lift_lane_has_mine_conflict(const Chart *chart, int lane,
+                                       float now, float lift_time)
+{
+    int count = chart_note_count(chart);
+
+    for (int i = 0; i < count; i++) {
+        const Note *note = &chart->notes[i];
+
+        if (note->kind != NOTE_KIND_MINE || note->state != NOTE_UNJUDGED ||
+            note->lane != (uint8_t)lane) {
+            continue;
+        }
+        if (note->time >= now - GAMEPLAY_MINE_WINDOW_SEC &&
+            note->time <= lift_time + GAMEPLAY_MINE_WINDOW_SEC) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 int gameplay_autoplay(Gameplay *g, Chart *chart, float now,
@@ -512,23 +732,44 @@ int gameplay_autoplay(Gameplay *g, Chart *chart, float now,
         return 0;
     }
     int count = chart_note_count(chart);
-    int pressed = 0;
+    int actions = 0;
+
     for (int i = 0; i < count; i++) {
         Note *note = &chart->notes[i];
-        if (note->state != NOTE_UNJUDGED) {
+
+        if (note->kind != NOTE_KIND_LIFT || note->state != NOTE_UNJUDGED) {
+            continue;
+        }
+        if (!(note->time <= now)) {
+            continue;
+        }
+        if (gameplay_release(g, chart, (int)note->lane, note->time) >= 0) {
+            actions++;
+        }
+        if (g->failed) {
+            return actions;
+        }
+    }
+    for (int i = 0; i < count; i++) {
+        Note *note = &chart->notes[i];
+
+        if (!is_pressable_note(note) || note->state != NOTE_UNJUDGED) {
             continue;
         }
         if (!(note->time <= now)) {
             continue;
         }
         if (gameplay_press(g, chart, (int)note->lane, note->time) >= 0) {
-            pressed++;
+            actions++;
+        }
+        if (g->failed) {
+            return actions;
         }
     }
     for (int i = 0; i < count; i++) {
         Note *note = &chart->notes[i];
 
-        if (note->lane >= SIM_LANES ||
+        if (note->lane >= SIM_LANES || !is_sustained_note(note) ||
             note->hold_state != HOLD_ACTIVE) {
             continue;
         }
@@ -539,11 +780,32 @@ int gameplay_autoplay(Gameplay *g, Chart *chart, float now,
         } else if (note->kind == NOTE_KIND_ROLL &&
                    note->life < GAMEPLAY_ROLL_AUTOPLAY_THRESHOLD) {
             reset_active_roll_life(chart, note->lane);
-            pressed++;
+            actions++;
             if (held_lanes_out != NULL) {
                 *held_lanes_out |= (uint8_t)(1u << note->lane);
             }
         }
     }
-    return pressed;
+    if (held_lanes_out != NULL) {
+        for (int i = 0; i < count; i++) {
+            const Note *note = &chart->notes[i];
+            float remaining;
+
+            if (note->kind != NOTE_KIND_LIFT ||
+                note->state != NOTE_UNJUDGED || note->lane >= SIM_LANES) {
+                continue;
+            }
+            remaining = note->time - now;
+            if (!(remaining > 0.0f) ||
+                remaining > GAMEPLAY_AUTOPLAY_LIFT_HOLD_SEC) {
+                continue;
+            }
+            if (lift_lane_has_mine_conflict(chart, (int)note->lane, now,
+                                            note->time)) {
+                continue;
+            }
+            *held_lanes_out |= (uint8_t)(1u << note->lane);
+        }
+    }
+    return actions;
 }

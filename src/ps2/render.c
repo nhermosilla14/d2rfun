@@ -39,6 +39,11 @@
 #define ROLL_BODY_HIGHLIGHT RENDER_RGB(255, 214, 120)
 #define ROLL_BODY_EDGE RENDER_RGB(150, 88, 20)
 #define ROLL_BODY_BAND RENDER_RGB(126, 70, 14)
+#define LIFT_MARKER_LIGHT RENDER_RGB(80, 255, 190)
+#define LIFT_MARKER_DARK RENDER_RGB(30, 190, 140)
+#define MINE_MARKER_FILL RENDER_RGB(112, 20, 34)
+#define MINE_MARKER_EDGE RENDER_RGB(255, 72, 72)
+#define MINE_MARKER_HIGHLIGHT RENDER_RGB(255, 150, 120)
 
 #define JUDGE_MARVELOUS_COLOR RENDER_RGB(255, 214, 40)
 #define JUDGE_PERFECT_COLOR RENDER_RGB(120, 242, 255)
@@ -98,10 +103,11 @@
 
 #define RESULTS_SCORE_Y 194
 #define RESULTS_COMBO_Y 256
-#define RESULTS_LINES_Y 274
-#define RESULTS_LINE_STEP 16
-#define RESULTS_HELD_Y 370
-#define RESULTS_FULL_COMBO_Y 388
+#define RESULTS_LINES_Y 266
+#define RESULTS_LINE_STEP 15
+#define RESULTS_STATS_Y 356
+#define RESULTS_MINES_Y 372
+#define RESULTS_FULL_COMBO_Y 390
 
 /* Dance gauge slots measured from the HUD background. */
 #define GAUGE_SLOT_COUNT 19
@@ -147,6 +153,12 @@ static u64 to_rgbaq(u32 color)
 static u64 tex_full_color(void)
 {
     return GS_SETREG_RGBAQ(0x80, 0x80, 0x80, 0x80, 0);
+}
+
+/* Ghosted translucent tint for decorative fake arrows. */
+static u64 fake_note_color(void)
+{
+    return GS_SETREG_RGBAQ(0x50, 0x48, 0x68, 0x40, 0);
 }
 
 static void draw_solid(float x1, float y1, float x2, float y2, u32 color)
@@ -833,6 +845,101 @@ static void draw_sustain_body(float center_x, float top, float bottom,
     }
 }
 
+static void draw_mine_marker(float center_x, float center_y)
+{
+    float clip_top = (float)PLAYFIELD_TOP;
+    float clip_bottom = (float)PLAYFIELD_BOTTOM;
+
+    /* Four spikes plus a stepped diamond core. */
+    draw_solid_clipped(center_x - 3.0f, center_y - 18.0f, center_x + 3.0f,
+                       center_y - 9.0f, clip_top, clip_bottom,
+                       MINE_MARKER_EDGE);
+    draw_solid_clipped(center_x - 3.0f, center_y + 9.0f, center_x + 3.0f,
+                       center_y + 18.0f, clip_top, clip_bottom,
+                       MINE_MARKER_EDGE);
+    draw_solid_clipped(center_x - 18.0f, center_y - 3.0f, center_x - 9.0f,
+                       center_y + 3.0f, clip_top, clip_bottom,
+                       MINE_MARKER_EDGE);
+    draw_solid_clipped(center_x + 9.0f, center_y - 3.0f, center_x + 18.0f,
+                       center_y + 3.0f, clip_top, clip_bottom,
+                       MINE_MARKER_EDGE);
+
+    draw_solid_clipped(center_x - 6.0f, center_y - 16.0f, center_x + 6.0f,
+                       center_y - 10.0f, clip_top, clip_bottom,
+                       MINE_MARKER_EDGE);
+    draw_solid_clipped(center_x - 12.0f, center_y - 10.0f, center_x + 12.0f,
+                       center_y - 5.0f, clip_top, clip_bottom,
+                       MINE_MARKER_EDGE);
+    draw_solid_clipped(center_x - 16.0f, center_y - 5.0f, center_x + 16.0f,
+                       center_y + 5.0f, clip_top, clip_bottom,
+                       MINE_MARKER_EDGE);
+    draw_solid_clipped(center_x - 12.0f, center_y + 5.0f, center_x + 12.0f,
+                       center_y + 10.0f, clip_top, clip_bottom,
+                       MINE_MARKER_EDGE);
+    draw_solid_clipped(center_x - 6.0f, center_y + 10.0f, center_x + 6.0f,
+                       center_y + 16.0f, clip_top, clip_bottom,
+                       MINE_MARKER_EDGE);
+
+    draw_solid_clipped(center_x - 5.0f, center_y - 13.0f, center_x + 5.0f,
+                       center_y - 8.0f, clip_top, clip_bottom,
+                       MINE_MARKER_FILL);
+    draw_solid_clipped(center_x - 10.0f, center_y - 8.0f, center_x + 10.0f,
+                       center_y - 4.0f, clip_top, clip_bottom,
+                       MINE_MARKER_FILL);
+    draw_solid_clipped(center_x - 13.0f, center_y - 4.0f, center_x + 13.0f,
+                       center_y + 4.0f, clip_top, clip_bottom,
+                       MINE_MARKER_FILL);
+    draw_solid_clipped(center_x - 9.0f, center_y + 4.0f, center_x + 9.0f,
+                       center_y + 9.0f, clip_top, clip_bottom,
+                       MINE_MARKER_FILL);
+    draw_solid_clipped(center_x - 4.0f, center_y + 9.0f, center_x + 4.0f,
+                       center_y + 13.0f, clip_top, clip_bottom,
+                       MINE_MARKER_FILL);
+
+    draw_solid_clipped(center_x - 6.0f, center_y - 5.0f, center_x + 1.0f,
+                       center_y - 2.0f, clip_top, clip_bottom,
+                       MINE_MARKER_HIGHLIGHT);
+    draw_solid_clipped(center_x - 9.0f, center_y - 2.0f, center_x - 2.0f,
+                       center_y + 1.0f, clip_top, clip_bottom,
+                       MINE_MARKER_HIGHLIGHT);
+}
+
+static void draw_lift_marker(float arrow_x, float arrow_y)
+{
+    float center_x = arrow_x + (float)ARROW_SIZE * 0.5f;
+
+    for (int i = 0; i < 2; i++) {
+        float base_y = arrow_y - 4.0f - (float)i * 8.0f;
+
+        draw_solid_clipped(center_x - 18.0f, base_y, center_x - 6.0f,
+                           base_y + 3.0f, (float)PLAYFIELD_TOP,
+                           (float)PLAYFIELD_BOTTOM, LIFT_MARKER_DARK);
+        draw_solid_clipped(center_x + 6.0f, base_y, center_x + 18.0f,
+                           base_y + 3.0f, (float)PLAYFIELD_TOP,
+                           (float)PLAYFIELD_BOTTOM, LIFT_MARKER_DARK);
+        draw_solid_clipped(center_x - 6.0f, base_y - 3.0f, center_x + 6.0f,
+                           base_y, (float)PLAYFIELD_TOP,
+                           (float)PLAYFIELD_BOTTOM, LIFT_MARKER_LIGHT);
+    }
+}
+
+static void draw_mine_labels(const float *mine_flash, float now)
+{
+    if (!mine_flash) {
+        return;
+    }
+    for (int lane = 0; lane < SIM_LANES; lane++) {
+        int x;
+
+        if (!(now - mine_flash[lane] <= HOLD_JUDGEMENT_FLASH_SEC)) {
+            continue;
+        }
+        x = LANE_FIRST_X + ARROW_INSET + lane * LANE_WIDTH + ARROW_SIZE / 2;
+        draw_text_outline(x, RECEPTOR_Y + ARROW_SIZE + 8, 15, JUDGE_MISS_COLOR,
+                          FONT_ALIGN_CENTER, "MINE");
+    }
+}
+
 static void draw_hold_labels(const uint8_t *hold_outcome,
                              const float *hold_flash, float now)
 {
@@ -920,7 +1027,7 @@ static void draw_gauge(float gauge)
 void render_gameplay(const char *title, const Chart *chart, const Gameplay *play,
                      float now, float countdown, uint32_t held,
                      const float *lane_flash, const uint8_t *hold_outcome,
-                     const float *hold_flash)
+                     const float *hold_flash, const float *mine_flash)
 {
     char title_buf[64];
     char score_buf[24];
@@ -958,7 +1065,9 @@ void render_gameplay(const char *title, const Chart *chart, const Gameplay *play
             float tail_y;
             float brightness;
 
-            if (note->kind == NOTE_KIND_TAP || note->lane >= SIM_LANES) {
+            if ((note->kind != NOTE_KIND_HOLD &&
+                 note->kind != NOTE_KIND_ROLL) ||
+                note->lane >= SIM_LANES) {
                 continue;
             }
             center_x = (float)LANE_FIRST_X + ARROW_INSET +
@@ -1021,14 +1130,41 @@ void render_gameplay(const char *title, const Chart *chart, const Gameplay *play
             }
             y = (float)RECEPTOR_Y + (note->time - timeline) * SCROLL_SPEED;
             x = LANE_FIRST_X + ARROW_INSET + (int)note->lane * LANE_WIDTH;
+            if (note->kind == NOTE_KIND_MINE) {
+                draw_mine_marker((float)x + (float)ARROW_SIZE * 0.5f,
+                                 y + (float)ARROW_SIZE * 0.5f);
+                continue;
+            }
+            if (note->kind != NOTE_KIND_TAP &&
+                note->kind != NOTE_KIND_HOLD &&
+                note->kind != NOTE_KIND_ROLL &&
+                note->kind != NOTE_KIND_LIFT &&
+                note->kind != NOTE_KIND_FAKE) {
+                continue;
+            }
+            if (note->kind == NOTE_KIND_FAKE) {
+                if (note->time < timeline) {
+                    continue;
+                }
+                draw_texture_clipped(&g_arrow_tex[SIM_LANES + note->lane],
+                                     (float)x, y, (float)ARROW_SIZE,
+                                     (float)PLAYFIELD_TOP,
+                                     (float)PLAYFIELD_BOTTOM,
+                                     fake_note_color());
+                continue;
+            }
             draw_texture_clipped(&g_arrow_tex[SIM_LANES + note->lane],
                                  (float)x, y, (float)ARROW_SIZE,
                                  (float)PLAYFIELD_TOP,
                                  (float)PLAYFIELD_BOTTOM, tex_full_color());
+            if (note->kind == NOTE_KIND_LIFT) {
+                draw_lift_marker((float)x, y);
+            }
         }
     }
 
     draw_hold_labels(hold_outcome, hold_flash, now);
+    draw_mine_labels(mine_flash, now);
 
     if (play && play->combo > 0) {
         snprintf(combo_buf, sizeof(combo_buf), "%d COMBO", play->combo);
@@ -1112,7 +1248,7 @@ void render_pause_menu(int selected)
 void render_results(const char *title, const Chart *chart, const Gameplay *play)
 {
     char song_title[80];
-    char line[48];
+    char line[64];
     char info[48];
     int y = RESULTS_LINES_Y;
     int index;
@@ -1150,17 +1286,25 @@ void render_results(const char *title, const Chart *chart, const Gameplay *play)
 
         snprintf(line, sizeof(line), "%s: %d", name ? name : "",
                  play ? play->counts[index] : 0);
-        draw_text_shadow(RENDER_WIDTH / 2, y, 17, g_judgement_colors[index],
+        draw_text_shadow(RENDER_WIDTH / 2, y, 15, g_judgement_colors[index],
                          FONT_ALIGN_CENTER, line);
         y += RESULTS_LINE_STEP;
     }
-    snprintf(line, sizeof(line), "Held: %d/%d",
+    snprintf(line, sizeof(line), "Held: %d/%d  Lifts: %d/%d  Fakes: %d",
              play ? play->sustained_held : 0,
-             play ? play->sustained_total : 0);
-    draw_text_shadow(RENDER_WIDTH / 2, RESULTS_HELD_Y, 17, COLOR_SOFT,
+             play ? play->sustained_total : 0,
+             play ? play->lifts_hit : 0,
+             play ? play->lifts_total : 0,
+             play ? play->fakes_total : 0);
+    draw_text_shadow(RENDER_WIDTH / 2, RESULTS_STATS_Y, 15, COLOR_SOFT,
+                     FONT_ALIGN_CENTER, line);
+    snprintf(line, sizeof(line), "Mines: %d hit  %d avoided",
+             play ? play->mines_hit : 0,
+             play ? play->mines_avoided : 0);
+    draw_text_shadow(RENDER_WIDTH / 2, RESULTS_MINES_Y, 15, COLOR_SOFT,
                      FONT_ALIGN_CENTER, line);
     if (play && play->notes_total > 0 && play->full_combo) {
-        draw_text_shadow(RENDER_WIDTH / 2, RESULTS_FULL_COMBO_Y, 17,
+        draw_text_shadow(RENDER_WIDTH / 2, RESULTS_FULL_COMBO_Y, 15,
                          COLOR_YELLOW, FONT_ALIGN_CENTER, "FULL COMBO");
     }
     draw_footer("CROSS: CONTINUE   SELECT: SETTINGS");

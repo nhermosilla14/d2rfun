@@ -569,14 +569,18 @@ static void step_play(void)
 
             add_event("screen=results song=%s score=%d max_combo=%d "
                       "marvelous=%d perfect=%d great=%d good=%d boo=%d miss=%d "
-                      "holds=%d held=%d letgo=%d missed=%d full_combo=%d\n",
+                      "holds=%d held=%d letgo=%d missed=%d full_combo=%d "
+                      "mines=%d mine_hits=%d mines_avoided=%d "
+                      "lifts=%d lift_hits=%d fakes=%d\n",
                       app_current_title(), play->score, play->max_combo,
                       play->counts[JUDGE_MARVELOUS], play->counts[JUDGE_PERFECT],
                       play->counts[JUDGE_GREAT], play->counts[JUDGE_GOOD],
                       play->counts[JUDGE_BOO], play->counts[JUDGE_MISS],
                       play->sustained_total, play->sustained_held,
                       play->sustained_letgo, play->sustained_missed,
-                      play->full_combo);
+                      play->full_combo, play->mines_total, play->mines_hit,
+                      play->mines_avoided, play->lifts_total, play->lifts_hit,
+                      play->fakes_total);
             queue_press(INPUT_CONFIRM);
             g_phase = PHASE_PLAY_WAIT_LIST_AFTER;
             g_wait = 0;
@@ -668,14 +672,18 @@ static void step_difficulty(void)
 
             add_event("screen=results song=%s score=%d max_combo=%d "
                       "marvelous=%d perfect=%d great=%d good=%d boo=%d miss=%d "
-                      "holds=%d held=%d letgo=%d missed=%d full_combo=%d\n",
+                      "holds=%d held=%d letgo=%d missed=%d full_combo=%d "
+                      "mines=%d mine_hits=%d mines_avoided=%d "
+                      "lifts=%d lift_hits=%d fakes=%d\n",
                       app_current_title(), play->score, play->max_combo,
                       play->counts[JUDGE_MARVELOUS], play->counts[JUDGE_PERFECT],
                       play->counts[JUDGE_GREAT], play->counts[JUDGE_GOOD],
                       play->counts[JUDGE_BOO], play->counts[JUDGE_MISS],
                       play->sustained_total, play->sustained_held,
                       play->sustained_letgo, play->sustained_missed,
-                      play->full_combo);
+                      play->full_combo, play->mines_total, play->mines_hit,
+                      play->mines_avoided, play->lifts_total, play->lifts_hit,
+                      play->fakes_total);
             queue_press(INPUT_CONFIRM);
             g_phase = PHASE_DIFF_WAIT_LIST_AFTER;
             g_wait = 0;
@@ -1241,11 +1249,13 @@ static void start_scenario(void)
                strcmp(g_scenario, "failure") == 0 ||
                strcmp(g_scenario, "countdown") == 0 ||
                strcmp(g_scenario, "settings") == 0 ||
-               strcmp(g_scenario, "sustained") == 0) {
+               strcmp(g_scenario, "sustained") == 0 ||
+               strcmp(g_scenario, "specials") == 0) {
         if (strcmp(g_scenario, "audio") == 0) {
             g_phase = PHASE_AUDIO_WAIT_LIST;
         } else if (strcmp(g_scenario, "play") == 0 ||
-                   strcmp(g_scenario, "sustained") == 0) {
+                   strcmp(g_scenario, "sustained") == 0 ||
+                   strcmp(g_scenario, "specials") == 0) {
             g_phase = PHASE_PLAY_WAIT_LIST;
         } else if (strcmp(g_scenario, "difficulty") == 0) {
             g_phase = PHASE_DIFF_WAIT_LIST;
@@ -1298,7 +1308,8 @@ void testmode_tick(void)
                       strcmp(g_scenario, "difficulty") == 0 ||
                       strcmp(g_scenario, "pause") == 0 ||
                       strcmp(g_scenario, "failure") == 0 ||
-                      strcmp(g_scenario, "sustained") == 0;
+                      strcmp(g_scenario, "sustained") == 0 ||
+                      strcmp(g_scenario, "specials") == 0;
         int limit = is_long ? TEST_PLAY_TIMEOUT_FRAMES * 2 : TEST_TIMEOUT_FRAMES;
 
         if (g_frames > limit) {
@@ -1324,7 +1335,8 @@ void testmode_tick(void)
     } else if (strcmp(g_scenario, "audio") == 0) {
         step_audio();
     } else if (strcmp(g_scenario, "play") == 0 ||
-               strcmp(g_scenario, "sustained") == 0) {
+               strcmp(g_scenario, "sustained") == 0 ||
+               strcmp(g_scenario, "specials") == 0) {
         step_play();
     } else if (strcmp(g_scenario, "difficulty") == 0) {
         step_difficulty();

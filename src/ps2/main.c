@@ -31,7 +31,7 @@ static void render_app(void)
                         audio_song_time(), app_countdown_remaining(),
                         input_state() | app_autoplay_held(),
                         app_lane_flash(), app_hold_outcome(),
-                        app_hold_flash());
+                        app_hold_flash(), app_mine_flash());
         if (app_gameplay_paused() && !app_settings_open()) {
             render_pause_menu(app_pause_selected());
         }

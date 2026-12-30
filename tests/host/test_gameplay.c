@@ -44,6 +44,7 @@ static Chart chart;
 static Gameplay gp;
 static JudgementEvent events[8];
 static HoldEvent hold_events[8];
+static MineEvent mine_events[8];
 
 static void make_chart(const float *times, const uint8_t *lanes, int count)
 {
@@ -56,6 +57,7 @@ static void make_chart(const float *times, const uint8_t *lanes, int count)
         chart.notes[i].state = NOTE_UNJUDGED;
         chart.notes[i].kind = NOTE_KIND_TAP;
         chart.notes[i].hold_state = HOLD_IDLE;
+        chart.notes[i].keysound_index = -1;
     }
 }
 
@@ -71,6 +73,7 @@ static void make_hold_chart(const float *times, const float *ends,
         chart.notes[i].state = NOTE_UNJUDGED;
         chart.notes[i].kind = NOTE_KIND_HOLD;
         chart.notes[i].hold_state = HOLD_IDLE;
+        chart.notes[i].keysound_index = -1;
     }
 }
 
@@ -80,6 +83,24 @@ static void make_roll_chart(const float *times, const float *ends,
     make_hold_chart(times, ends, lanes, count);
     for (int i = 0; i < count; i++) {
         chart.notes[i].kind = NOTE_KIND_ROLL;
+    }
+}
+
+static void make_lift_chart(const float *times, const uint8_t *lanes,
+                            int count)
+{
+    make_chart(times, lanes, count);
+    for (int i = 0; i < count; i++) {
+        chart.notes[i].kind = NOTE_KIND_LIFT;
+    }
+}
+
+static void make_mine_chart(const float *times, const uint8_t *lanes,
+                            int count)
+{
+    make_chart(times, lanes, count);
+    for (int i = 0; i < count; i++) {
+        chart.notes[i].kind = NOTE_KIND_MINE;
     }
 }
 
@@ -2007,6 +2028,991 @@ static void test_roll_init_resets_state(void)
     CHECK(gameplay_holds_resolved(&gp, &chart) == 0);
 }
 
+static void test_fakes_excluded_from_gameplay(void)
+{
+    memset(&chart, 0, sizeof chart);
+    chart.note_count = 6;
+
+    chart.notes[0].time = 0.0f;
+    chart.notes[0].lane = 0;
+    chart.notes[0].kind = NOTE_KIND_TAP;
+    chart.notes[0].keysound_index = 7;
+
+    chart.notes[1].time = 0.0f;
+    chart.notes[1].end_time = 0.0f;
+    chart.notes[1].lane = 1;
+    chart.notes[1].kind = NOTE_KIND_FAKE;
+    chart.notes[1].state = 5;
+    chart.notes[1].offset = 1.0f;
+    chart.notes[1].life = 0.5f;
+    chart.notes[1].hold_state = HOLD_ACTIVE;
+
+    chart.notes[2].time = 4.5f;
+    chart.notes[2].end_time = 4.5f;
+    chart.notes[2].lane = 2;
+    chart.notes[2].kind = NOTE_KIND_FAKE;
+
+    chart.notes[3].time = 1.0f;
+    chart.notes[3].end_time = 2.0f;
+    chart.notes[3].lane = 3;
+    chart.notes[3].kind = NOTE_KIND_HOLD;
+
+    chart.notes[4].time = 1.0f;
+    chart.notes[4].end_time = 1.0f;
+    chart.notes[4].lane = 1;
+    chart.notes[4].kind = NOTE_KIND_FAKE;
+
+    chart.notes[5].time = 3.0f;
+    chart.notes[5].end_time = 3.0f;
+    chart.notes[5].lane = 0;
+    chart.notes[5].kind = NOTE_KIND_TAP;
+
+    chart.keysound_file_count = 1;
+    memcpy(chart.keysound_files[0], "click.wav", 10);
+    chart.keysound_event_count = 1;
+    chart.keysound_events[0].time = 0.5f;
+    chart.keysound_events[0].index = 2;
+
+    gameplay_init(&gp, &chart);
+    CHECK(gp.notes_total == 3);
+    CHECK(gp.notes_judged == 0);
+    CHECK(gp.fakes_total == 3);
+    CHECK(gp.sustained_total == 1);
+    CHECK(gp.scoring_units == 4);
+    CHECK(chart.notes[0].keysound_index == 7);
+    CHECK(chart.notes[1].state == NOTE_UNJUDGED);
+    CHECK(chart.notes[1].offset == 0.0f);
+    CHECK(chart.notes[1].life == 0.0f);
+    CHECK(chart.notes[1].hold_state == HOLD_IDLE);
+    CHECK(chart.notes[2].state == NOTE_UNJUDGED);
+    CHECK(chart.notes[4].state == NOTE_UNJUDGED);
+
+    CHECK(gameplay_press(&gp, &chart, 0, 0.0f) == JUDGE_MARVELOUS);
+    CHECK(gp.combo == 1);
+    CHECK(gp.max_combo == 1);
+    CHECK(gp.score == 10000000);
+    CHECK(gp.gauge == 508);
+    CHECK(gp.counts[JUDGE_MARVELOUS] == 1);
+    CHECK(gp.notes_judged == 1);
+    CHECK(chart.notes[1].state == NOTE_UNJUDGED);
+    CHECK(gp.last_judgement == JUDGE_MARVELOUS);
+
+    CHECK(gameplay_press(&gp, &chart, 1, 0.0f) == -1);
+    CHECK(gameplay_press(&gp, &chart, 2, 4.5f) == -1);
+    CHECK(gameplay_press(&gp, &chart, 1, 1.0f) == -1);
+    CHECK(gp.notes_judged == 1);
+    CHECK(gp.combo == 1);
+    CHECK(chart.notes[1].state == NOTE_UNJUDGED);
+    CHECK(chart.notes[2].state == NOTE_UNJUDGED);
+    CHECK(chart.notes[4].state == NOTE_UNJUDGED);
+
+    CHECK(gameplay_press(&gp, &chart, 3, 1.0f) == JUDGE_MARVELOUS);
+    CHECK(gp.combo == 2);
+    CHECK(gp.max_combo == 2);
+    CHECK(gp.score == 30000000);
+    CHECK(gp.gauge == 516);
+    CHECK(gp.counts[JUDGE_MARVELOUS] == 2);
+    CHECK(gp.notes_judged == 2);
+    CHECK(chart.notes[3].hold_state == HOLD_ACTIVE);
+
+    CHECK(gameplay_update_holds(&gp, &chart, 1.0f, 1u << 3, hold_events,
+                                8) == 0);
+    CHECK(gameplay_update_holds(&gp, &chart, 2.0f, 1u << 3, hold_events,
+                                8) == 1);
+    CHECK(hold_events[0].lane == 3);
+    CHECK(hold_events[0].outcome == HOLD_OUTCOME_HELD);
+    CHECK(gp.sustained_held == 1);
+    CHECK(gp.notes_judged == 2);
+    CHECK(gp.score == 60000000);
+    CHECK(gp.gauge == 524);
+    CHECK(gp.combo == 2);
+    CHECK(gp.full_combo == 1);
+    CHECK(chart.notes[1].state == NOTE_UNJUDGED);
+    CHECK(chart.notes[2].state == NOTE_UNJUDGED);
+    CHECK(chart.notes[4].state == NOTE_UNJUDGED);
+
+    CHECK(gameplay_advance(&gp, &chart, 3.2f, events, 8) == 1);
+    CHECK(events[0].lane == 0);
+    CHECK(events[0].judgement == JUDGE_MISS);
+    CHECK(gp.counts[JUDGE_MISS] == 1);
+    CHECK(gp.notes_judged == 3);
+    CHECK(gp.score == 60000000);
+    CHECK(gp.point_bonus_remaining == 0);
+    CHECK(gp.gauge == 444);
+    CHECK(gp.combo == 0);
+    CHECK(gp.full_combo == 0);
+    CHECK(gameplay_all_judged(&gp) == 1);
+    CHECK(gameplay_holds_resolved(&gp, &chart) == 1);
+    CHECK(chart.notes[1].state == NOTE_UNJUDGED);
+    CHECK(chart.notes[2].state == NOTE_UNJUDGED);
+    CHECK(chart.notes[4].state == NOTE_UNJUDGED);
+
+    /* Fakes do not extend the last-note grace time. */
+    CHECK(gameplay_check_finished(&gp, &chart, 5.4f, 0) == 0);
+    CHECK(gameplay_check_finished(&gp, &chart, 5.5f, 0) == 1);
+
+    gameplay_init(&gp, &chart);
+    CHECK(gp.fakes_total == 3);
+    CHECK(gp.notes_total == 3);
+    CHECK(gp.notes_judged == 0);
+    CHECK(gp.sustained_total == 1);
+    CHECK(gp.sustained_held == 0);
+    CHECK(gp.scoring_units == 4);
+    CHECK(gp.score == 0);
+    CHECK(gp.gauge == GAMEPLAY_GAUGE_START);
+    CHECK(gp.combo == 0);
+    CHECK(gp.full_combo == 1);
+}
+
+static void test_fakes_autoplay_and_keysound_only(void)
+{
+    const float times[] = { 0.0f, 0.0f, 0.5f, 1.0f };
+    const uint8_t lanes[] = { 0, 1, 2, 0 };
+    make_chart(times, lanes, 4);
+    chart.notes[1].kind = NOTE_KIND_FAKE;
+    chart.notes[2].kind = NOTE_KIND_FAKE;
+    chart.keysound_file_count = 1;
+    memcpy(chart.keysound_files[0], "click.wav", 10);
+    chart.keysound_event_count = 1;
+    chart.keysound_events[0].time = 0.5f;
+    chart.keysound_events[0].index = 0;
+
+    gameplay_init(&gp, &chart);
+    CHECK(gp.notes_total == 2);
+    CHECK(gp.fakes_total == 2);
+    CHECK(gp.scoring_units == 2);
+
+    int pressed = 0;
+    int misses = 0;
+    for (int step = 0; step <= 150; step++) {
+        float now = (float)step * 0.01f;
+        uint8_t held = 0;
+        int written;
+
+        pressed += gameplay_autoplay(&gp, &chart, now, &held);
+        while ((written = gameplay_advance(&gp, &chart, now, events, 8)) > 0) {
+            misses += written;
+        }
+        CHECK(gameplay_update_holds(&gp, &chart, now, held, hold_events,
+                                    8) == 0);
+    }
+
+    CHECK(pressed == 2);
+    CHECK(misses == 0);
+    CHECK(gp.notes_judged == 2);
+    CHECK(gp.counts[JUDGE_MARVELOUS] == 2);
+    CHECK(gp.score == 100000000);
+    CHECK(gp.gauge == 516);
+    CHECK(gp.combo == 2);
+    CHECK(gp.max_combo == 2);
+    CHECK(gp.full_combo == 1);
+    CHECK(gp.sustained_total == 0);
+    CHECK(gp.sustained_held == 0);
+    CHECK(gp.fakes_total == 2);
+    CHECK(chart.notes[1].state == NOTE_UNJUDGED);
+    CHECK(chart.notes[2].state == NOTE_UNJUDGED);
+    CHECK(gameplay_all_judged(&gp) == 1);
+    CHECK(gameplay_holds_resolved(&gp, &chart) == 1);
+    CHECK(gameplay_check_finished(&gp, &chart, 1.0f, 1) == 1);
+
+    const char *ks_sm =
+        "#TITLE:K;\n"
+        "#MUSIC:m.ogg;\n"
+        "#BPMS:0=120;\n"
+        "#KEYSOUNDS: click.wav , beep.ogg;\n"
+        "#NOTES:dance-single::Easy:1:0,0,0,0,0:\n"
+        "K[0]000\n"
+        "K[1]000\n"
+        ";";
+    CHECK(sim_parse(ks_sm, strlen(ks_sm), &chart) == SIM_OK);
+    CHECK(chart.note_count == 0);
+    CHECK(chart.keysound_file_count == 2);
+    CHECK(chart.keysound_event_count == 2);
+    gameplay_init(&gp, &chart);
+    CHECK(gp.notes_total == 0);
+    CHECK(gp.fakes_total == 0);
+    CHECK(gp.sustained_total == 0);
+    CHECK(gp.scoring_units == 0);
+    CHECK(gp.score == 0);
+    CHECK(gp.gauge == GAMEPLAY_GAUGE_START);
+    CHECK(gameplay_all_judged(&gp) == 1);
+    CHECK(gameplay_holds_resolved(&gp, &chart) == 1);
+    CHECK(gameplay_press(&gp, &chart, 0, 0.0f) == -1);
+    CHECK(gameplay_advance(&gp, &chart, 10.0f, events, 8) == 0);
+    {
+        uint8_t held = 1;
+        CHECK(gameplay_autoplay(&gp, &chart, 10.0f, &held) == 0);
+        CHECK(held == 0);
+    }
+    CHECK(gameplay_check_finished(&gp, &chart, 2.49f, 0) == 0);
+    CHECK(gameplay_check_finished(&gp, &chart, 2.5f, 0) == 1);
+}
+
+static void test_lift_release_windows_and_press_ignored(void)
+{
+    const float times[] = { 0.0f };
+    const uint8_t lanes[] = { 0 };
+
+    for (int j = JUDGE_MARVELOUS; j <= JUDGE_BOO; j++) {
+        float window = JUDGEMENT_RULES[j].window;
+
+        make_lift_chart(times, lanes, 1);
+        gameplay_init(&gp, &chart);
+        CHECK(gp.notes_total == 1);
+        CHECK(gp.lifts_total == 1);
+        CHECK(gp.lifts_hit == 0);
+        CHECK(gp.mines_total == 0);
+        CHECK(gp.scoring_units == 1);
+
+        CHECK(gameplay_press(&gp, &chart, 0, 0.0f) == -1);
+        CHECK(note_judgement(&chart.notes[0]) == -1);
+        CHECK(gp.notes_judged == 0);
+        CHECK(gp.lifts_hit == 0);
+        CHECK(gp.score == 0);
+        CHECK(gp.gauge == GAMEPLAY_GAUGE_START);
+        CHECK(gp.combo == 0);
+        CHECK(gp.full_combo == 1);
+
+        CHECK(gameplay_release(&gp, &chart, 0, window) == j);
+        CHECK(note_judgement(&chart.notes[0]) == j);
+        CHECK_NEAR(chart.notes[0].offset, window, 1e-6f);
+        CHECK(gp.counts[j] == 1);
+        CHECK(gp.notes_judged == 1);
+        CHECK(gp.lifts_hit == 1);
+        CHECK(gp.score == JUDGEMENT_RULES[j].weight * 10000000);
+        CHECK(gp.gauge == 500 + JUDGEMENT_RULES[j].gauge_delta);
+        CHECK(gp.combo == (j <= JUDGE_GREAT ? 1 : 0));
+        CHECK(gp.max_combo == (j <= JUDGE_GREAT ? 1 : 0));
+        CHECK(gp.full_combo == (j <= JUDGE_GREAT ? 1 : 0));
+        CHECK(gp.last_judgement == j);
+        CHECK_NEAR(gp.last_judgement_time, window, 1e-6f);
+
+        /* Early releases use the same windows. */
+        make_lift_chart(times, lanes, 1);
+        gameplay_init(&gp, &chart);
+        CHECK(gameplay_press(&gp, &chart, 0, -window) == -1);
+        CHECK(gameplay_release(&gp, &chart, 0, -window) == j);
+        CHECK(note_judgement(&chart.notes[0]) == j);
+        CHECK_NEAR(chart.notes[0].offset, -window, 1e-6f);
+        CHECK(gp.score == JUDGEMENT_RULES[j].weight * 10000000);
+        CHECK(gp.lifts_hit == 1);
+        CHECK(gp.combo == (j <= JUDGE_GREAT ? 1 : 0));
+    }
+
+    make_lift_chart(times, lanes, 1);
+    gameplay_init(&gp, &chart);
+    float outside = nextafterf(0.180f, 1.0f);
+    CHECK(gameplay_release(&gp, &chart, 0, outside) == -1);
+    CHECK(gameplay_release(&gp, &chart, 0, -outside) == -1);
+    CHECK(note_judgement(&chart.notes[0]) == -1);
+    CHECK(gp.notes_judged == 0);
+    CHECK(gp.lifts_hit == 0);
+    CHECK(gp.last_judgement == -1);
+
+    CHECK(gameplay_release(NULL, &chart, 0, 0.0f) == -1);
+    CHECK(gameplay_release(&gp, NULL, 0, 0.0f) == -1);
+    CHECK(gameplay_release(&gp, &chart, -1, 0.0f) == -1);
+    CHECK(gameplay_release(&gp, &chart, SIM_LANES, 0.0f) == -1);
+    gp.failed = 1;
+    CHECK(gameplay_release(&gp, &chart, 0, 0.0f) == -1);
+    CHECK(note_judgement(&chart.notes[0]) == -1);
+}
+
+static void test_lift_only_lifts_and_miss_advance(void)
+{
+    const float times[] = { 0.0f, 0.0f };
+    const uint8_t lanes[] = { 0, 1 };
+    make_chart(times, lanes, 2);
+    chart.notes[0].kind = NOTE_KIND_LIFT;
+    gameplay_init(&gp, &chart);
+    CHECK(gp.notes_total == 2);
+    CHECK(gp.lifts_total == 1);
+    CHECK(gp.scoring_units == 1);
+
+    CHECK(gameplay_press(&gp, &chart, 0, 0.0f) == -1);
+    CHECK(gameplay_release(&gp, &chart, 1, 0.0f) == -1);
+    CHECK(note_judgement(&chart.notes[0]) == -1);
+    CHECK(note_judgement(&chart.notes[1]) == -1);
+    CHECK(gp.notes_judged == 0);
+
+    /* The tap in the shared row judges by press, leaving the row pending. */
+    CHECK(gameplay_press(&gp, &chart, 1, 0.0f) == JUDGE_MARVELOUS);
+    CHECK(note_judgement(&chart.notes[1]) == JUDGE_MARVELOUS);
+    CHECK(gp.notes_judged == 1);
+    CHECK(gp.score == 0);
+    CHECK(gp.combo == 0);
+    CHECK(gp.last_judgement == -1);
+    CHECK(gp.counts[JUDGE_MARVELOUS] == 1);
+
+    /* An unreleased lift misses through advance and resolves the row Miss. */
+    CHECK(gameplay_advance(&gp, &chart, 0.181f, events, 8) == 1);
+    CHECK(events[0].lane == 0);
+    CHECK(events[0].judgement == JUDGE_MISS);
+    CHECK(note_judgement(&chart.notes[0]) == JUDGE_MISS);
+    CHECK_NEAR(chart.notes[0].offset, 0.0f, 1e-6f);
+    CHECK(gp.counts[JUDGE_MISS] == 1);
+    CHECK(gp.lifts_hit == 0);
+    CHECK(gp.notes_judged == 2);
+    CHECK(gp.score == 0);
+    CHECK(gp.gauge == 420);
+    CHECK(gp.combo == 0);
+    CHECK(gp.full_combo == 0);
+    CHECK(gp.last_judgement == JUDGE_MISS);
+    CHECK(gameplay_all_judged(&gp) == 1);
+    CHECK(gameplay_holds_resolved(&gp, &chart) == 1);
+    CHECK(gameplay_release(&gp, &chart, 0, 1.0f) == -1);
+}
+
+static void test_lift_rows_scoring_and_combo(void)
+{
+    const float times[] = { 0.0f, 0.0f, 1.0f };
+    const uint8_t lanes[] = { 0, 1, 2 };
+    make_chart(times, lanes, 3);
+    chart.notes[0].kind = NOTE_KIND_LIFT;
+    gameplay_init(&gp, &chart);
+    CHECK(gp.notes_total == 3);
+    CHECK(gp.lifts_total == 1);
+    CHECK(gp.scoring_units == 2);
+
+    CHECK(gameplay_release(&gp, &chart, 0, 0.0f) == JUDGE_MARVELOUS);
+    CHECK(gp.notes_judged == 1);
+    CHECK(gp.lifts_hit == 1);
+    CHECK(gp.score == 0);
+    CHECK(gp.combo == 0);
+    CHECK(gp.last_judgement == -1);
+
+    CHECK(gameplay_press(&gp, &chart, 1, 0.0f) == JUDGE_MARVELOUS);
+    CHECK(gp.notes_judged == 2);
+    CHECK(gp.score == 33333333);
+    CHECK(gp.point_bonus_remaining == 66666667);
+    CHECK(gp.gauge == 508);
+    CHECK(gp.combo == 2);
+    CHECK(gp.max_combo == 2);
+    CHECK(gp.full_combo == 1);
+    CHECK(gp.last_judgement == JUDGE_MARVELOUS);
+    CHECK(gp.last_judgement_combo == 2);
+
+    CHECK(gameplay_press(&gp, &chart, 2, 1.0f) == JUDGE_MARVELOUS);
+    CHECK(gp.notes_judged == 3);
+    CHECK(gp.score == 100000000);
+    CHECK(gp.scoring_events == 2);
+    CHECK(gp.point_bonus_remaining == 0);
+    CHECK(gp.gauge == 516);
+    CHECK(gp.combo == 3);
+    CHECK(gp.max_combo == 3);
+    CHECK(gp.full_combo == 1);
+    CHECK(gp.counts[JUDGE_MARVELOUS] == 3);
+    CHECK(gp.lifts_hit == 1);
+    CHECK(gameplay_all_judged(&gp) == 1);
+    CHECK(gameplay_holds_resolved(&gp, &chart) == 1);
+}
+
+static void test_lift_autoplay_and_prehold_mask(void)
+{
+    const float times[] = { 0.0f, 0.5f };
+    const uint8_t lanes[] = { 1, 0 };
+    make_chart(times, lanes, 2);
+    chart.notes[1].kind = NOTE_KIND_LIFT;
+    gameplay_init(&gp, &chart);
+    CHECK(gp.notes_total == 2);
+    CHECK(gp.lifts_total == 1);
+    CHECK(gp.scoring_units == 2);
+
+    uint8_t held = 1;
+    int actions = gameplay_autoplay(&gp, &chart, 0.0f, &held);
+    CHECK(actions == 1);
+    CHECK(held == 0);
+    CHECK(note_judgement(&chart.notes[0]) == JUDGE_MARVELOUS);
+    CHECK(note_judgement(&chart.notes[1]) == -1);
+    CHECK(gp.score == 33333333);
+    CHECK(gp.combo == 1);
+
+    held = 1;
+    actions = gameplay_autoplay(&gp, &chart, 0.29f, &held);
+    CHECK(actions == 0);
+    CHECK(held == 0);
+
+    held = 0;
+    actions = gameplay_autoplay(&gp, &chart, 0.31f, &held);
+    CHECK(actions == 0);
+    CHECK(held == (1u << 0));
+    CHECK(note_judgement(&chart.notes[1]) == -1);
+
+    held = 1;
+    actions = gameplay_autoplay(&gp, &chart, 0.50f, &held);
+    CHECK(actions == 1);
+    CHECK(held == 0);
+    CHECK(note_judgement(&chart.notes[1]) == JUDGE_MARVELOUS);
+    CHECK(gp.notes_judged == 2);
+    CHECK(gp.lifts_hit == 1);
+    CHECK(gp.score == 100000000);
+    CHECK(gp.gauge == 516);
+    CHECK(gp.combo == 2);
+    CHECK(gp.max_combo == 2);
+    CHECK(gp.full_combo == 1);
+    CHECK(gp.counts[JUDGE_MARVELOUS] == 2);
+    CHECK(gameplay_all_judged(&gp) == 1);
+    CHECK(gameplay_holds_resolved(&gp, &chart) == 1);
+
+    held = 1;
+    CHECK(gameplay_autoplay(&gp, &chart, 0.60f, &held) == 0);
+    CHECK(held == 0);
+
+    /* A late frame still releases the lift at its ideal time. */
+    make_lift_chart(times + 1, lanes, 1);
+    chart.notes[0].lane = 0;
+    gameplay_init(&gp, &chart);
+    held = 1;
+    CHECK(gameplay_autoplay(&gp, &chart, 0.60f, &held) == 1);
+    CHECK(held == 0);
+    CHECK(note_judgement(&chart.notes[0]) == JUDGE_MARVELOUS);
+    CHECK(gp.lifts_hit == 1);
+}
+
+static void test_lift_finish_and_grace(void)
+{
+    const float times[] = { 2.0f };
+    const uint8_t lanes[] = { 0 };
+    make_lift_chart(times, lanes, 1);
+    gameplay_init(&gp, &chart);
+    CHECK(gameplay_check_finished(&gp, &chart, 0.0f, 1) == 0);
+    CHECK(gameplay_press(&gp, &chart, 0, 2.0f) == -1);
+    CHECK(gameplay_release(&gp, &chart, 0, 2.0f) == JUDGE_MARVELOUS);
+    CHECK(gameplay_all_judged(&gp) == 1);
+    CHECK(gameplay_holds_resolved(&gp, &chart) == 1);
+    CHECK(gameplay_check_finished(&gp, &chart, 4.4f, 0) == 0);
+    CHECK(gameplay_check_finished(&gp, &chart, 4.5f, 0) == 1);
+}
+
+static void test_lift_init_resets_counters(void)
+{
+    const float times[] = { 0.0f, 1.0f };
+    const uint8_t lanes[] = { 0, 1 };
+    make_lift_chart(times, lanes, 2);
+    chart.notes[1].kind = NOTE_KIND_FAKE;
+    gameplay_init(&gp, &chart);
+    CHECK(gp.notes_total == 1);
+    CHECK(gp.lifts_total == 1);
+    CHECK(gp.lifts_hit == 0);
+    CHECK(gp.fakes_total == 1);
+    CHECK(gp.mines_total == 0);
+    CHECK(gp.mines_hit == 0);
+    CHECK(gp.mines_avoided == 0);
+    CHECK(gp.scoring_units == 1);
+
+    CHECK(gameplay_release(&gp, &chart, 0, 0.0f) == JUDGE_MARVELOUS);
+    CHECK(gp.lifts_hit == 1);
+    CHECK(gp.notes_judged == 1);
+    CHECK(gp.score == 100000000);
+
+    gp.mines_total = 4;
+    gp.mines_hit = 2;
+    gp.mines_avoided = 1;
+    gameplay_init(&gp, &chart);
+    CHECK(gp.notes_total == 1);
+    CHECK(gp.notes_judged == 0);
+    CHECK(gp.lifts_total == 1);
+    CHECK(gp.lifts_hit == 0);
+    CHECK(gp.fakes_total == 1);
+    CHECK(gp.mines_total == 0);
+    CHECK(gp.mines_hit == 0);
+    CHECK(gp.mines_avoided == 0);
+    CHECK(gp.score == 0);
+    CHECK(gp.gauge == GAMEPLAY_GAUGE_START);
+    CHECK(gp.combo == 0);
+    CHECK(gp.full_combo == 1);
+    CHECK(chart.notes[0].state == NOTE_UNJUDGED);
+    CHECK_NEAR(chart.notes[0].offset, 0.0f, 1e-6f);
+    CHECK_NEAR(chart.notes[0].life, 0.0f, 1e-6f);
+    CHECK(chart.notes[0].hold_state == HOLD_IDLE);
+    CHECK(chart.notes[1].kind == NOTE_KIND_FAKE);
+    CHECK(chart.notes[1].state == NOTE_UNJUDGED);
+}
+
+static void test_mine_press_windows_and_ignored(void)
+{
+    const float times[] = { 0.0f };
+    const uint8_t lanes[] = { 0 };
+
+    make_mine_chart(times, lanes, 1);
+    gameplay_init(&gp, &chart);
+    CHECK(gp.notes_total == 0);
+    CHECK(gp.mines_total == 1);
+    CHECK(gp.mines_hit == 0);
+    CHECK(gp.mines_avoided == 0);
+    CHECK(gp.scoring_units == 0);
+    CHECK(gameplay_all_judged(&gp) == 1);
+    CHECK(gameplay_holds_resolved(&gp, &chart) == 1);
+    CHECK(gameplay_mines_resolved(&gp, &chart) == 0);
+
+    gp.combo = 3;
+    gp.max_combo = 3;
+    gp.full_combo = 1;
+    CHECK(gameplay_press(&gp, &chart, 0, GAMEPLAY_MINE_WINDOW_SEC) ==
+          GAMEPLAY_MINE_HIT_RESULT);
+    CHECK(chart.notes[0].state == NOTE_MINE_HIT);
+    CHECK(note_judgement(&chart.notes[0]) == -1);
+    CHECK(gp.mines_hit == 1);
+    CHECK(gp.mines_avoided == 0);
+    CHECK(gp.gauge == 340);
+    CHECK(gp.score == 0);
+    CHECK(gp.scoring_events == 0);
+    CHECK(gp.point_bonus_remaining == 100000000);
+    CHECK(gp.combo == 3);
+    CHECK(gp.max_combo == 3);
+    CHECK(gp.full_combo == 1);
+    CHECK(gp.notes_judged == 0);
+    CHECK(gp.last_judgement == -1);
+    for (int j = 0; j < JUDGE_COUNT; j++) {
+        CHECK(gp.counts[j] == 0);
+    }
+    CHECK(gameplay_mines_resolved(&gp, &chart) == 1);
+    CHECK(gameplay_press(&gp, &chart, 0, 0.0f) == -1);
+
+    /* Early press inside the inclusive window also hits. */
+    make_mine_chart(times, lanes, 1);
+    gameplay_init(&gp, &chart);
+    CHECK(gameplay_press(&gp, &chart, 0, -GAMEPLAY_MINE_WINDOW_SEC) ==
+          GAMEPLAY_MINE_HIT_RESULT);
+    CHECK(chart.notes[0].state == NOTE_MINE_HIT);
+    CHECK(gp.gauge == 340);
+    CHECK(gp.mines_hit == 1);
+
+    /* Strictly outside the window is ignored. */
+    make_mine_chart(times, lanes, 1);
+    gameplay_init(&gp, &chart);
+    float outside = nextafterf(GAMEPLAY_MINE_WINDOW_SEC, 1.0f);
+    CHECK(gameplay_press(&gp, &chart, 0, outside) == -1);
+    CHECK(gameplay_press(&gp, &chart, 0, -outside) == -1);
+    CHECK(chart.notes[0].state == NOTE_UNJUDGED);
+    CHECK(gp.mines_hit == 0);
+    CHECK(gp.gauge == 500);
+
+    /* Wrong lane never triggers the mine. */
+    CHECK(gameplay_press(&gp, &chart, 1, 0.0f) == -1);
+    CHECK(chart.notes[0].state == NOTE_UNJUDGED);
+
+    /* Nearest mine in the lane wins; earlier note breaks ties. */
+    const float near_times[] = { 0.0f, 0.05f };
+    const uint8_t near_lanes[] = { 0, 0 };
+    make_mine_chart(near_times, near_lanes, 2);
+    gameplay_init(&gp, &chart);
+    CHECK(gameplay_press(&gp, &chart, 0, 0.04f) ==
+          GAMEPLAY_MINE_HIT_RESULT);
+    CHECK(chart.notes[0].state == NOTE_UNJUDGED);
+    CHECK(chart.notes[1].state == NOTE_MINE_HIT);
+    CHECK(gp.mines_hit == 1);
+
+    const float tie_times[] = { 0.0f, 0.0625f };
+    make_mine_chart(tie_times, near_lanes, 2);
+    gameplay_init(&gp, &chart);
+    CHECK(gameplay_press(&gp, &chart, 0, 0.03125f) ==
+          GAMEPLAY_MINE_HIT_RESULT);
+    CHECK(chart.notes[0].state == NOTE_MINE_HIT);
+    CHECK(chart.notes[1].state == NOTE_UNJUDGED);
+    CHECK(gp.mines_hit == 1);
+
+    /* A mine hit consumes the press instead of judging a nearby tap. */
+    const float mixed_times[] = { 0.0f, 0.05f };
+    make_chart(mixed_times, near_lanes, 2);
+    chart.notes[0].kind = NOTE_KIND_MINE;
+    gameplay_init(&gp, &chart);
+    CHECK(gp.notes_total == 1);
+    CHECK(gp.mines_total == 1);
+    CHECK(gp.scoring_units == 1);
+    CHECK(gameplay_press(&gp, &chart, 0, 0.0f) ==
+          GAMEPLAY_MINE_HIT_RESULT);
+    CHECK(chart.notes[0].state == NOTE_MINE_HIT);
+    CHECK(chart.notes[1].state == NOTE_UNJUDGED);
+    CHECK(gp.notes_judged == 0);
+    CHECK(gp.mines_hit == 1);
+
+    make_mine_chart(times, lanes, 1);
+    gameplay_init(&gp, &chart);
+    gp.failed = 1;
+    CHECK(gameplay_press(&gp, &chart, 0, 0.0f) == -1);
+    CHECK(chart.notes[0].state == NOTE_UNJUDGED);
+}
+
+static void test_mine_gauge_failure(void)
+{
+    const float times[] = { 0.0f };
+    const uint8_t lanes[] = { 0 };
+    make_mine_chart(times, lanes, 1);
+    gameplay_init(&gp, &chart);
+    gp.gauge = 100;
+    gp.combo = 4;
+    gp.max_combo = 4;
+    gp.full_combo = 1;
+
+    CHECK(gameplay_press(&gp, &chart, 0, 0.0f) == GAMEPLAY_MINE_HIT_RESULT);
+    CHECK(chart.notes[0].state == NOTE_MINE_HIT);
+    CHECK(gp.mines_hit == 1);
+    CHECK(gp.gauge == 0);
+    CHECK(gp.failed == 1);
+    CHECK(gp.finished == 1);
+    CHECK(gp.score == 0);
+    CHECK(gp.scoring_events == 0);
+    CHECK(gp.combo == 4);
+    CHECK(gp.max_combo == 4);
+    CHECK(gp.full_combo == 1);
+    CHECK(gp.notes_judged == 0);
+    CHECK(gameplay_press(&gp, &chart, 0, 0.0f) == -1);
+    CHECK(gameplay_release(&gp, &chart, 0, 0.0f) == -1);
+    CHECK(gameplay_update_mines(&gp, &chart, 0.0f, 0, mine_events, 8) == 0);
+    CHECK(gameplay_update_holds(&gp, &chart, 0.0f, 0, hold_events, 8) == 0);
+    CHECK(gameplay_advance(&gp, &chart, 10.0f, events, 8) == 0);
+}
+
+static void test_mine_update_held_crossing_and_avoid(void)
+{
+    const float one_time[] = { 1.0f };
+    const uint8_t lane0[] = { 0 };
+
+    /* Held lane crossing the mine within the window hits it. */
+    make_mine_chart(one_time, lane0, 1);
+    gameplay_init(&gp, &chart);
+    CHECK(gameplay_update_mines(&gp, &chart, 0.5f, 1u << 0, mine_events,
+                                8) == 0);
+    CHECK(chart.notes[0].state == NOTE_UNJUDGED);
+    CHECK(gameplay_update_mines(&gp, &chart, 1.0f, 1u << 0, mine_events,
+                                8) == 1);
+    CHECK(mine_events[0].lane == 0);
+    CHECK(mine_events[0].outcome == MINE_OUTCOME_HIT);
+    CHECK_NEAR(mine_events[0].time, 1.0f, 1e-6f);
+    CHECK(chart.notes[0].state == NOTE_MINE_HIT);
+    CHECK(gp.mines_hit == 1);
+    CHECK(gp.gauge == 340);
+    CHECK(gp.score == 0);
+    CHECK(gp.notes_judged == 0);
+    CHECK(gp.combo == 0);
+    CHECK(gp.full_combo == 1);
+    CHECK(gameplay_mines_resolved(&gp, &chart) == 1);
+    CHECK(gameplay_update_mines(&gp, &chart, 1.0f, 1u << 0, mine_events,
+                                8) == 0);
+    CHECK(gp.mines_hit == 1);
+
+    /* Releasing before the mine time avoids it once the window passes. */
+    make_mine_chart(one_time, lane0, 1);
+    gameplay_init(&gp, &chart);
+    CHECK(gameplay_update_mines(&gp, &chart, 0.5f, 1u << 0, mine_events,
+                                8) == 0);
+    CHECK(gameplay_update_mines(&gp, &chart, 1.0f, 0, mine_events, 8) == 0);
+    CHECK(chart.notes[0].state == NOTE_UNJUDGED);
+    CHECK(gameplay_update_mines(&gp, &chart, 1.1f, 0, mine_events, 8) == 1);
+    CHECK(mine_events[0].lane == 0);
+    CHECK(mine_events[0].outcome == MINE_OUTCOME_AVOIDED);
+    CHECK_NEAR(mine_events[0].time, 1.1f, 1e-6f);
+    CHECK(chart.notes[0].state == NOTE_MINE_AVOIDED);
+    CHECK(gp.mines_avoided == 1);
+    CHECK(gp.gauge == 500);
+    CHECK(gp.score == 0);
+    CHECK(gp.notes_judged == 0);
+    CHECK(gp.combo == 0);
+    CHECK(gp.full_combo == 1);
+    CHECK(gameplay_mines_resolved(&gp, &chart) == 1);
+    CHECK(gameplay_update_mines(&gp, &chart, 1.2f, 0, mine_events, 8) == 0);
+    CHECK(gp.mines_avoided == 1);
+
+    /* Window boundary is inclusive for held hits and avoided only past it. */
+    const float zero_time[] = { 0.0f };
+    make_mine_chart(zero_time, lane0, 1);
+    gameplay_init(&gp, &chart);
+    CHECK(gameplay_update_mines(&gp, &chart, GAMEPLAY_MINE_WINDOW_SEC, 0,
+                                mine_events, 8) == 0);
+    CHECK(chart.notes[0].state == NOTE_UNJUDGED);
+    float outside = nextafterf(GAMEPLAY_MINE_WINDOW_SEC, 1.0f);
+    CHECK(gameplay_update_mines(&gp, &chart, outside, 0, mine_events,
+                                8) == 1);
+    CHECK(mine_events[0].outcome == MINE_OUTCOME_AVOIDED);
+    CHECK(chart.notes[0].state == NOTE_MINE_AVOIDED);
+
+    make_mine_chart(zero_time, lane0, 1);
+    gameplay_init(&gp, &chart);
+    CHECK(gameplay_update_mines(&gp, &chart, GAMEPLAY_MINE_WINDOW_SEC,
+                                1u << 0, mine_events, 8) == 1);
+    CHECK(mine_events[0].outcome == MINE_OUTCOME_HIT);
+    CHECK(chart.notes[0].state == NOTE_MINE_HIT);
+    CHECK(gp.gauge == 340);
+
+    /* Chord mines in separate lanes resolve independently. */
+    const float chord_times[] = { 0.0f, 0.0f };
+    const uint8_t chord_lanes[] = { 0, 1 };
+    make_mine_chart(chord_times, chord_lanes, 2);
+    gameplay_init(&gp, &chart);
+    CHECK(gp.mines_total == 2);
+    CHECK(gameplay_press(&gp, &chart, 0, 0.0f) ==
+          GAMEPLAY_MINE_HIT_RESULT);
+    CHECK(chart.notes[0].state == NOTE_MINE_HIT);
+    CHECK(chart.notes[1].state == NOTE_UNJUDGED);
+    CHECK(gp.mines_hit == 1);
+    CHECK(gp.gauge == 340);
+    CHECK(gameplay_update_mines(&gp, &chart, 0.0f, 0, mine_events, 8) == 0);
+    CHECK(chart.notes[1].state == NOTE_UNJUDGED);
+    CHECK(gameplay_update_mines(&gp, &chart, outside, 0, mine_events,
+                                8) == 1);
+    CHECK(mine_events[0].lane == 1);
+    CHECK(mine_events[0].outcome == MINE_OUTCOME_AVOIDED);
+    CHECK(chart.notes[1].state == NOTE_MINE_AVOIDED);
+    CHECK(gp.mines_hit == 1);
+    CHECK(gp.mines_avoided == 1);
+    CHECK(gp.gauge == 340);
+
+    make_mine_chart(chord_times, chord_lanes, 2);
+    gameplay_init(&gp, &chart);
+    CHECK(gameplay_update_mines(&gp, &chart, 0.0f, 1u << 0, mine_events,
+                                8) == 1);
+    CHECK(mine_events[0].lane == 0);
+    CHECK(mine_events[0].outcome == MINE_OUTCOME_HIT);
+    CHECK(chart.notes[0].state == NOTE_MINE_HIT);
+    CHECK(chart.notes[1].state == NOTE_UNJUDGED);
+    CHECK(gameplay_update_mines(&gp, &chart, outside, 1u << 0, mine_events,
+                                8) == 1);
+    CHECK(mine_events[0].lane == 1);
+    CHECK(mine_events[0].outcome == MINE_OUTCOME_AVOIDED);
+    CHECK(chart.notes[1].state == NOTE_MINE_AVOIDED);
+    CHECK(gp.mines_hit == 1);
+    CHECK(gp.mines_avoided == 1);
+    CHECK(gp.gauge == 340);
+}
+
+static void test_mine_update_events_capacity_and_null(void)
+{
+    const float times[] = { 0.0f, 0.0f };
+    const uint8_t lanes[] = { 0, 1 };
+
+    make_mine_chart(times, lanes, 2);
+    gameplay_init(&gp, &chart);
+    CHECK(gameplay_update_mines(&gp, &chart, 0.2f, 0, NULL, 8) == 0);
+    CHECK(chart.notes[0].state == NOTE_MINE_AVOIDED);
+    CHECK(chart.notes[1].state == NOTE_MINE_AVOIDED);
+    CHECK(gp.mines_avoided == 2);
+    CHECK(gp.gauge == 500);
+
+    make_mine_chart(times, lanes, 2);
+    gameplay_init(&gp, &chart);
+    CHECK(gameplay_update_mines(&gp, &chart, 0.2f, 0, mine_events, 0) == 0);
+    CHECK(chart.notes[0].state == NOTE_MINE_AVOIDED);
+    CHECK(chart.notes[1].state == NOTE_MINE_AVOIDED);
+    CHECK(gp.mines_avoided == 2);
+
+    make_mine_chart(times, lanes, 2);
+    gameplay_init(&gp, &chart);
+    CHECK(gameplay_update_mines(&gp, &chart, 0.2f, 0, mine_events, 1) == 1);
+    CHECK(mine_events[0].lane == 0);
+    CHECK(mine_events[0].outcome == MINE_OUTCOME_AVOIDED);
+    CHECK_NEAR(mine_events[0].time, 0.2f, 1e-6f);
+    CHECK(chart.notes[0].state == NOTE_MINE_AVOIDED);
+    CHECK(chart.notes[1].state == NOTE_MINE_AVOIDED);
+    CHECK(gp.mines_avoided == 2);
+
+    /* HIT events also respect output capacity while resolving both mines. */
+    make_mine_chart(times, lanes, 2);
+    gameplay_init(&gp, &chart);
+    CHECK(gameplay_update_mines(&gp, &chart, 0.0f, 0x3, mine_events, 1) == 1);
+    CHECK(mine_events[0].lane == 0);
+    CHECK(mine_events[0].outcome == MINE_OUTCOME_HIT);
+    CHECK_NEAR(mine_events[0].time, 0.0f, 1e-6f);
+    CHECK(chart.notes[0].state == NOTE_MINE_HIT);
+    CHECK(chart.notes[1].state == NOTE_MINE_HIT);
+    CHECK(gp.mines_hit == 2);
+    CHECK(gp.gauge == 180);
+    CHECK(gameplay_mines_resolved(&gp, &chart) == 1);
+
+    CHECK(gameplay_update_mines(NULL, &chart, 0.0f, 0, mine_events, 8) == 0);
+    CHECK(gameplay_update_mines(&gp, NULL, 0.0f, 0, mine_events, 8) == 0);
+    CHECK(gameplay_mines_resolved(NULL, &chart) == 0);
+    CHECK(gameplay_mines_resolved(&gp, NULL) == 1);
+    CHECK(gameplay_mines_resolved(&gp, &chart) == 1);
+
+    /* A mine hit that empties the gauge stops further mine updates. */
+    make_mine_chart(times, lanes, 2);
+    gameplay_init(&gp, &chart);
+    gp.gauge = 100;
+    CHECK(gameplay_update_mines(&gp, &chart, 0.0f, 0x3, mine_events,
+                                8) == 1);
+    CHECK(mine_events[0].lane == 0);
+    CHECK(mine_events[0].outcome == MINE_OUTCOME_HIT);
+    CHECK(chart.notes[0].state == NOTE_MINE_HIT);
+    CHECK(chart.notes[1].state == NOTE_UNJUDGED);
+    CHECK(gp.mines_hit == 1);
+    CHECK(gp.mines_avoided == 0);
+    CHECK(gp.gauge == 0);
+    CHECK(gp.failed == 1);
+    CHECK(gp.finished == 1);
+    CHECK(gp.score == 0);
+    CHECK(gp.combo == 0);
+    CHECK(gp.full_combo == 1);
+    CHECK(gameplay_mines_resolved(&gp, &chart) == 0);
+    CHECK(gameplay_update_mines(&gp, &chart, 1.0f, 0, mine_events, 8) == 0);
+    CHECK(chart.notes[1].state == NOTE_UNJUDGED);
+}
+
+static void test_mine_finish_and_grace(void)
+{
+    const float times[] = { 2.0f };
+    const uint8_t lanes[] = { 0 };
+    make_mine_chart(times, lanes, 1);
+    gameplay_init(&gp, &chart);
+    CHECK(gameplay_all_judged(&gp) == 1);
+    CHECK(gameplay_holds_resolved(&gp, &chart) == 1);
+    CHECK(gameplay_mines_resolved(&gp, &chart) == 0);
+    CHECK(gameplay_check_finished(&gp, &chart, 0.0f, 1) == 0);
+
+    CHECK(gameplay_update_mines(&gp, &chart, 2.1f, 0, mine_events, 8) == 1);
+    CHECK(mine_events[0].outcome == MINE_OUTCOME_AVOIDED);
+    CHECK(chart.notes[0].state == NOTE_MINE_AVOIDED);
+    CHECK(gp.mines_avoided == 1);
+    CHECK(gameplay_mines_resolved(&gp, &chart) == 1);
+
+    /* End-of-song grace includes the mine time (2.0 + 2.5). */
+    CHECK(gameplay_check_finished(&gp, &chart, 4.4f, 0) == 0);
+    CHECK(gameplay_check_finished(&gp, &chart, 4.5f, 0) == 1);
+}
+
+static const char *const SPECIALS_GAMEPLAY_SM =
+    "#TITLE:Specials;\n"
+    "#MUSIC:m.ogg;\n"
+    "#BPMS:0=120;\n"
+    "#KEYSOUNDS:click.wav;\n"
+    "#NOTES:dance-single::Easy:2:0,0,0,0,0:\n"
+    "1000\n"
+    "0L00\n"
+    "00M0\n"
+    "000F\n"
+    ",\n"
+    "1[0]K00\n"
+    "0100\n"
+    "0010\n"
+    "0001\n"
+    ";";
+
+static void test_mines_autoplay_and_init_reset(void)
+{
+    CHECK(sim_parse(SPECIALS_GAMEPLAY_SM, strlen(SPECIALS_GAMEPLAY_SM),
+                    &chart) == SIM_OK);
+    CHECK(chart.note_count == 8);
+    CHECK(chart.keysound_file_count == 1);
+    CHECK(chart.keysound_event_count == 1);
+    gameplay_init(&gp, &chart);
+    CHECK(gp.notes_total == 6);
+    CHECK(gp.lifts_total == 1);
+    CHECK(gp.mines_total == 1);
+    CHECK(gp.fakes_total == 1);
+    CHECK(gp.sustained_total == 0);
+    CHECK(gp.scoring_units == 6);
+
+    int actions = 0;
+    int misses = 0;
+    int mine_events_seen = 0;
+    int saw_mine_held = 0;
+    for (int step = 0; step <= 400; step++) {
+        float now = (float)step * 0.01f;
+        uint8_t held = 0;
+        int written;
+
+        actions += gameplay_autoplay(&gp, &chart, now, &held);
+        if (held & (1u << 2)) {
+            saw_mine_held = 1;
+        }
+        while ((written = gameplay_advance(&gp, &chart, now, events, 8)) > 0) {
+            misses += written;
+        }
+        CHECK(gameplay_update_holds(&gp, &chart, now, held, hold_events,
+                                    8) == 0);
+        int mine_count =
+            gameplay_update_mines(&gp, &chart, now, held, mine_events, 8);
+
+        for (int i = 0; i < mine_count; i++) {
+            CHECK(mine_events[i].lane == 2);
+            CHECK(mine_events[i].outcome == MINE_OUTCOME_AVOIDED);
+            mine_events_seen++;
+        }
+    }
+
+    CHECK(actions == 6);
+    CHECK(misses == 0);
+    CHECK(saw_mine_held == 0);
+    CHECK(mine_events_seen == 1);
+    CHECK(gp.score == 100000000);
+    CHECK(gp.scoring_units == 6);
+    CHECK(gp.scoring_events == 6);
+    CHECK(gp.point_bonus_remaining == 0);
+    CHECK(gp.gauge == 548);
+    CHECK(gp.combo == 6);
+    CHECK(gp.max_combo == 6);
+    CHECK(gp.full_combo == 1);
+    CHECK(gp.counts[JUDGE_MARVELOUS] == 6);
+    CHECK(gp.notes_total == 6);
+    CHECK(gp.notes_judged == 6);
+    CHECK(gp.lifts_total == 1);
+    CHECK(gp.lifts_hit == 1);
+    CHECK(gp.mines_total == 1);
+    CHECK(gp.mines_hit == 0);
+    CHECK(gp.mines_avoided == 1);
+    CHECK(gp.fakes_total == 1);
+    CHECK(gameplay_all_judged(&gp) == 1);
+    CHECK(gameplay_holds_resolved(&gp, &chart) == 1);
+    CHECK(gameplay_mines_resolved(&gp, &chart) == 1);
+    CHECK(chart.notes[2].state == NOTE_MINE_AVOIDED);
+    CHECK(chart.notes[3].state == NOTE_UNJUDGED);
+    CHECK(gameplay_check_finished(&gp, &chart, 4.0f, 1) == 1);
+
+    gameplay_init(&gp, &chart);
+    CHECK(gp.notes_total == 6);
+    CHECK(gp.notes_judged == 0);
+    CHECK(gp.lifts_total == 1);
+    CHECK(gp.lifts_hit == 0);
+    CHECK(gp.mines_total == 1);
+    CHECK(gp.mines_hit == 0);
+    CHECK(gp.mines_avoided == 0);
+    CHECK(gp.fakes_total == 1);
+    CHECK(gp.sustained_total == 0);
+    CHECK(gp.scoring_units == 6);
+    CHECK(gp.score == 0);
+    CHECK(gp.gauge == GAMEPLAY_GAUGE_START);
+    CHECK(gp.combo == 0);
+    CHECK(gp.max_combo == 0);
+    CHECK(gp.full_combo == 1);
+    CHECK(gp.scoring_events == 0);
+    CHECK(gp.point_bonus_remaining == GAMEPLAY_SCORE_MAX);
+    CHECK(gp.last_judgement == -1);
+    for (int j = 0; j < JUDGE_COUNT; j++) {
+        CHECK(gp.counts[j] == 0);
+    }
+    CHECK(chart.notes[2].state == NOTE_UNJUDGED);
+    CHECK(chart.notes[3].state == NOTE_UNJUDGED);
+    CHECK(gameplay_all_judged(&gp) == 0);
+    CHECK(gameplay_holds_resolved(&gp, &chart) == 1);
+    CHECK(gameplay_mines_resolved(&gp, &chart) == 0);
+
+    /* A synthetic autoplay press on a mine consumes that press first. */
+    const float conflict_times[] = { 0.0f, 0.0f };
+    const uint8_t conflict_lanes[] = { 0, 0 };
+    make_chart(conflict_times, conflict_lanes, 2);
+    chart.notes[0].kind = NOTE_KIND_MINE;
+    gameplay_init(&gp, &chart);
+    CHECK(gp.notes_total == 1);
+    CHECK(gp.mines_total == 1);
+    CHECK(gp.scoring_units == 1);
+    uint8_t held = 1;
+    CHECK(gameplay_autoplay(&gp, &chart, 0.0f, &held) == 1);
+    CHECK(held == 0);
+    CHECK(chart.notes[0].state == NOTE_MINE_HIT);
+    CHECK(chart.notes[1].state == NOTE_UNJUDGED);
+    CHECK(gp.mines_hit == 1);
+    CHECK(gp.notes_judged == 0);
+    CHECK(gp.gauge == 340);
+
+    held = 1;
+    CHECK(gameplay_autoplay(&gp, &chart, 0.01f, &held) == 1);
+    CHECK(held == 0);
+    CHECK(chart.notes[1].state == (uint8_t)(JUDGE_MARVELOUS + 1));
+    CHECK(gp.notes_judged == 1);
+    CHECK(gp.gauge == 348);
+    CHECK(gp.combo == 1);
+}
+
 int main(void)
 {
     run_test("judgement_rules_table", test_judgement_rules_table);
@@ -2063,6 +3069,30 @@ int main(void)
     run_test("roll_autoplay_repress_and_held",
              test_roll_autoplay_repress_and_held);
     run_test("roll_init_resets_state", test_roll_init_resets_state);
+    run_test("fakes_excluded_from_gameplay",
+             test_fakes_excluded_from_gameplay);
+    run_test("fakes_autoplay_and_keysound_only",
+             test_fakes_autoplay_and_keysound_only);
+    run_test("lift_release_windows_and_press_ignored",
+             test_lift_release_windows_and_press_ignored);
+    run_test("lift_only_lifts_and_miss_advance",
+             test_lift_only_lifts_and_miss_advance);
+    run_test("lift_rows_scoring_and_combo",
+             test_lift_rows_scoring_and_combo);
+    run_test("lift_autoplay_and_prehold_mask",
+             test_lift_autoplay_and_prehold_mask);
+    run_test("lift_finish_and_grace", test_lift_finish_and_grace);
+    run_test("lift_init_resets_counters", test_lift_init_resets_counters);
+    run_test("mine_press_windows_and_ignored",
+             test_mine_press_windows_and_ignored);
+    run_test("mine_gauge_failure", test_mine_gauge_failure);
+    run_test("mine_update_held_crossing_and_avoid",
+             test_mine_update_held_crossing_and_avoid);
+    run_test("mine_update_events_capacity_and_null",
+             test_mine_update_events_capacity_and_null);
+    run_test("mine_finish_and_grace", test_mine_finish_and_grace);
+    run_test("mines_autoplay_and_init_reset",
+             test_mines_autoplay_and_init_reset);
 
     printf("%d tests run, %d failures\n", tests_run, failures);
     return failures == 0 ? 0 : 1;
