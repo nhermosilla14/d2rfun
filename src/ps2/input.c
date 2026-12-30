@@ -59,7 +59,7 @@ static uint32_t map_buttons(uint32_t pressed)
     if (pressed & (PAD_CROSS | PAD_START)) {
         state |= INPUT_CONFIRM;
     }
-    if (pressed & (PAD_CIRCLE | PAD_SELECT)) {
+    if (pressed & PAD_CIRCLE) {
         state |= INPUT_BACK;
     }
     if (pressed & PAD_START) {

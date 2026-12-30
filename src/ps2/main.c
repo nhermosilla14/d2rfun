@@ -28,8 +28,9 @@ static void render_app(void)
         break;
     case APP_GAMEPLAY:
         render_gameplay(app_current_title(), app_chart(), app_gameplay(),
-                        audio_song_time(), input_state(), app_lane_flash());
-        if (app_gameplay_paused()) {
+                        audio_song_time(), app_countdown_remaining(),
+                        input_state(), app_lane_flash());
+        if (app_gameplay_paused() && !app_settings_open()) {
             render_pause_menu(app_pause_selected());
         }
         break;
@@ -43,6 +44,9 @@ static void render_app(void)
         render_message(app_message_title(), app_message_detail(),
                        storage_count() > 0);
         break;
+    }
+    if (app_settings_open()) {
+        render_settings_menu(app_settings_selected());
     }
 }
 

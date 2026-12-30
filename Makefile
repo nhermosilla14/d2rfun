@@ -11,7 +11,7 @@ GEN_OBJS = $(GEN_SRCS:.c=.o)
 
 EE_OBJS = src/ps2/main.o src/ps2/boot.o src/ps2/render.o src/ps2/font.o src/ps2/texupload.o \
 	src/ps2/assets_blob.o src/ps2/audiodecode.o src/ps2/input.o \
-	src/ps2/storage.o src/ps2/app.o src/ps2/audio.o src/ps2/testmode.o \
+	src/ps2/storage.o src/ps2/settings.o src/ps2/app.o src/ps2/audio.o src/ps2/testmode.o \
 	src/core/simfile.o src/core/gameplay.o src/core/wav.o src/core/hidpad.o \
 	src/core/resample.o \
 	$(GEN_OBJS)
@@ -40,7 +40,7 @@ $(error PS2SDK is not set; export PS2DEV, PS2SDK and PATH as described in README
 endif
 endif
 
-.PHONY: all clean run reset emu test test-e2e
+.PHONY: all clean run reset emu test test-e2e test-e2e-headless
 
 all: $(EE_BIN)
 
@@ -73,8 +73,19 @@ $(HOST_TEST_DIR)/test_storage: tests/host/test_storage.c src/ps2/storage.c \
 	@mkdir -p $(HOST_TEST_DIR)
 	$(CC) $(HOST_CFLAGS) -Isrc $(CORE_SRCS) src/ps2/storage.c $< -o $@ -lm
 
+$(HOST_TEST_DIR)/test_settings: tests/host/test_settings.c \
+		src/ps2/settings.c src/ps2/settings.h
+	@mkdir -p $(HOST_TEST_DIR)
+	$(CC) $(HOST_CFLAGS) -Isrc src/ps2/settings.c $< -o $@ -lm
+
 test-e2e:
 	$(PYTHON_E2E) tools/e2e_test.py
+
+test-e2e-headless:
+	LIBGL_ALWAYS_SOFTWARE=1 D2R_E2E_RENDERER=12 \
+		xvfb-run -a -s "-screen 0 1280x720x24 +extension GLX +render -noreset" \
+		env -u WAYLAND_DISPLAY QT_QPA_PLATFORM=xcb \
+		$(PYTHON_E2E) tools/e2e_test.py
 
 ifneq ($(NEEDS_PS2SDK),)
 ASSET_BINS = $(wildcard assets/generated/*.bin)

@@ -41,6 +41,15 @@ int app_autoplay(void);
 int app_gameplay_paused(void);
 int app_pause_selected(void);
 
+/* Seconds left in the pre-song countdown (0 when normal gameplay has
+ * started). During the countdown audio stays paused, arrows scroll in using
+ * negative song time, and notes are not judged. */
+float app_countdown_remaining(void);
+
+/* Settings overlay state, shown over any screen when Select is pressed. */
+int app_settings_open(void);
+int app_settings_selected(void);
+
 AppState app_state(void);
 int app_selected(void);
 int app_pack_selected(void);

@@ -18,8 +18,8 @@
  *
  * Face buttons, Start and Select follow the PS2 controller bindings:
  * Square = left lane, Cross = down lane + confirm, Triangle = up lane,
- * Circle = right lane + back, Start = confirm/start and Select = back/select
- * so they navigate menus and abort gameplay like the controller. Panels
+ * Circle = right lane + back, Start = confirm/start and Select = settings
+ * so they navigate menus like the controller. Panels
  * report held state only; input_pressed() turns held changes into single
  * fresh presses, so holding a panel never repeats menu actions.
  *
@@ -103,7 +103,7 @@ uint32_t hidpad_decode(const uint8_t raw[HIDPAD_REPORT_SIZE])
         state |= INPUT_RIGHT | INPUT_BACK;
     }
     if (buttons & HIDPAD_BTN_SELECT) {
-        state |= INPUT_BACK | INPUT_SELECT;
+        state |= INPUT_SELECT;
     }
     if (buttons & HIDPAD_BTN_START) {
         state |= INPUT_CONFIRM | INPUT_START;
