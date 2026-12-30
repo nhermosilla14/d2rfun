@@ -9,6 +9,7 @@
 #include "ps2/app.h"
 #include "ps2/audio.h"
 #include "ps2/boot.h"
+#include "ps2/settings.h"
 #include "ps2/storage.h"
 
 #define MSG_NO_MEDIA_TITLE "No storage found"
@@ -33,6 +34,9 @@ static int g_pause_selected;
 static int g_countdown_active;
 static float g_countdown_remaining;
 static uint32_t g_countdown_last_us;
+static int g_settings_open;
+static int g_settings_selected;
+static int g_settings_audio_frozen;
 static AppState g_state;
 static AppMessage g_message;
 static int g_selected;
@@ -133,16 +137,22 @@ static void start_song(const SongEntry *song, Chart *chart)
         g_message = APP_MESSAGE_AUDIO_ERROR;
         return;
     }
-    audio_pause();
-    gameplay_init(&g_gameplay, chart);
-    for (int lane = 0; lane < SIM_LANES; lane++) {
-        g_lane_flash[lane] = -1000.0f;
+    {
+        int countdown = settings_countdown_seconds();
+
+        if (countdown > 0) {
+            audio_pause();
+        }
+        gameplay_init(&g_gameplay, chart);
+        for (int lane = 0; lane < SIM_LANES; lane++) {
+            g_lane_flash[lane] = -1000.0f;
+        }
+        g_gameplay_paused = 0;
+        g_pause_selected = 0;
+        g_countdown_active = countdown > 0;
+        g_countdown_remaining = (float)countdown;
+        g_countdown_last_us = countdown > 0 ? ee_time_us() : 0;
     }
-    g_gameplay_paused = 0;
-    g_pause_selected = 0;
-    g_countdown_active = 1;
-    g_countdown_remaining = GAMEPLAY_COUNTDOWN_SEC;
-    g_countdown_last_us = ee_time_us();
     g_playing_song = g_selected;
     g_state = APP_GAMEPLAY;
 }
@@ -166,6 +176,7 @@ static void scan_available_storage(void)
 
 void app_init(void)
 {
+    settings_init();
     scan_available_storage();
     g_selected = 0;
     g_pack_selected = 0;
@@ -179,6 +190,9 @@ void app_init(void)
     g_countdown_active = 0;
     g_countdown_remaining = 0.0f;
     g_countdown_last_us = 0;
+    g_settings_open = 0;
+    g_settings_selected = 0;
+    g_settings_audio_frozen = 0;
 
     if (!boot_usb_mounted() && !boot_mmce_mounted()) {
         g_state = APP_MESSAGE;
@@ -214,6 +228,70 @@ int app_pause_selected(void)
 float app_countdown_remaining(void)
 {
     return g_countdown_active ? g_countdown_remaining : 0.0f;
+}
+
+int app_settings_open(void)
+{
+    return g_settings_open;
+}
+
+int app_settings_selected(void)
+{
+    return g_settings_selected;
+}
+
+static void open_settings(void)
+{
+    if (g_state == APP_GAMEPLAY && !g_gameplay_paused) {
+        if (g_countdown_active) {
+            advance_countdown();
+        }
+        audio_pause();
+        g_settings_audio_frozen = 1;
+    } else {
+        g_settings_audio_frozen = 0;
+    }
+    g_settings_open = 1;
+    g_settings_selected = 0;
+}
+
+static void close_settings(void)
+{
+    g_settings_open = 0;
+    if (g_state == APP_GAMEPLAY && g_settings_audio_frozen) {
+        if (g_countdown_active) {
+            g_countdown_last_us = ee_time_us();
+        } else {
+            audio_resume();
+        }
+        g_settings_audio_frozen = 0;
+    }
+}
+
+static void update_settings(uint32_t pressed)
+{
+    int count = settings_count();
+
+    if (pressed & INPUT_BACK) {
+        close_settings();
+        return;
+    }
+    if (pressed & INPUT_UP) {
+        if (g_settings_selected > 0) {
+            g_settings_selected--;
+        }
+    }
+    if (pressed & INPUT_DOWN) {
+        if (g_settings_selected + 1 < count) {
+            g_settings_selected++;
+        }
+    }
+    if (pressed & INPUT_LEFT) {
+        settings_adjust(g_settings_selected, -1);
+    }
+    if (pressed & INPUT_RIGHT) {
+        settings_adjust(g_settings_selected, 1);
+    }
 }
 
 static void pause_gameplay(void)
@@ -315,9 +393,7 @@ static void update_gameplay(uint32_t pressed)
     if (g_countdown_active) {
         advance_countdown();
         if (g_countdown_remaining > 0.0f) {
-            if (pressed & INPUT_SELECT) {
-                exit_to_song_list();
-            } else if (pressed & INPUT_START) {
+            if (pressed & INPUT_START) {
                 pause_gameplay();
             }
             return;
@@ -351,8 +427,6 @@ static void update_gameplay(uint32_t pressed)
     if (gameplay_failed(&g_gameplay)) {
         audio_stop();
         g_state = APP_FAILED;
-    } else if (pressed & INPUT_SELECT) {
-        exit_to_song_list();
     } else if (pressed & INPUT_START) {
         pause_gameplay();
     } else if (gameplay_check_finished(&g_gameplay, chart, now,
@@ -365,6 +439,19 @@ static void update_gameplay(uint32_t pressed)
 void app_update(uint32_t pressed, uint32_t held)
 {
     (void)held;
+
+    if (pressed & INPUT_SELECT) {
+        if (g_settings_open) {
+            close_settings();
+        } else {
+            open_settings();
+        }
+        return;
+    }
+    if (g_settings_open) {
+        update_settings(pressed);
+        return;
+    }
 
     switch (g_state) {
     case APP_PACKS:

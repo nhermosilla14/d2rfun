@@ -145,6 +145,8 @@ then runs the Python unittest suite.
   device root order (`mass:`, `mmce0:`, `mmce1:`), scanning temporary USB and MMCE song
   trees into one title-sorted list, device-prefixed folder paths, pack grouping/filtering,
   invalid-chart fallback and empty/rootless scans.
+- `tests/host/test_settings.c` covers the settings model: default countdown value and
+  labels/range/unit, Left/Right adjustment and clamping, invalid indexes, and reset.
 - `tests/host/test_resample.c` covers the streaming PCM resampler: 48 kHz passthrough,
   44.1 -> 48 kHz length and constant preservation, 8 -> 48 kHz sine range/mono duplication,
   small-chunk feeding, finish flush and push-after-finish rejection.
@@ -173,13 +175,26 @@ python3 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
 ```
 
-Build and run:
+Build and run on the current desktop:
 
 ```sh
 make && make test-e2e
 ```
 
-`make test-e2e` uses `.venv/bin/python` when it exists. By default it runs twelve scenarios
+To run the suite without opening PCSX2 windows on your desktop, use Xvfb with Mesa's
+software OpenGL renderer:
+
+```sh
+make && make test-e2e-headless
+```
+
+`make test-e2e-headless` runs `tools/e2e_test.py` under `xvfb-run` with
+`D2R_E2E_RENDERER=12` (OpenGL) and `LIBGL_ALWAYS_SOFTWARE=1`, which keeps the test display
+separate from the desktop. It needs `xvfb-run`/`Xvfb` and Mesa software GL. The runner's
+`D2R_E2E_RENDERER` environment variable appends a `[EmuCore/GS] Renderer` override to the
+per-scenario PCSX2 config.
+
+`make test-e2e` uses `.venv/bin/python` when it exists. By default it runs thirteen scenarios
 in order, each with its own FAT32 USB image and `D2R/TEST.TXT` pointing at a scenario in
 the game:
 
@@ -192,12 +207,14 @@ the game:
   4 tap notes at 120 BPM over a 10 s WAV) and `Beta` (Easy 4 tap notes over a 4 s WAV).
   The test asserts the song list reports both titles, that an injected Down then Cross
   opens the difficulty screen for `Beta` (`Easy:2`), that confirming it opens the gameplay
-  screen for `Beta` at `Easy`, and that an injected Start/Select returns to the song list.
+  screen for `Beta` at `Easy`, and that an injected Start then pause-menu Exit returns to
+  the song list.
 - `empty`: uses a USB image without songs and asserts the game logs the `no_songs` message
   state.
 - `audio`: uses the same fixture songs, opens `Alpha` from the song list and asserts the
   game reports `audio=started`, an `audio=clock` position of at least 1.0 s and at most the
-  10 s `Alpha` duration, `audio=stopped` after Start/Select, and a final song list state.
+  10 s `Alpha` duration, `audio=stopped` after pause-menu Exit, and a final song list
+  state.
 - `play`: uses the same fixture songs, opens `Alpha` from the song list with autoplay
   enabled (it presses each note at its ideal time through the normal judgement path),
   confirms the default difficulty and asserts the event order: song list with
@@ -207,7 +224,12 @@ the game:
 - `countdown`: opens `Alpha` and asserts the pre-song countdown: `countdown=start`
   (remaining 3.0, audio time 0), `countdown=mid` (remaining ~2.6, audio still paused),
   `countdown=done` (countdown over at audio time ~0), then `countdown=playing` (audio clock
-  past 0.5 s) before Select returns to the song list.
+  past 0.5 s) before pause-menu Exit returns to the song list.
+- `settings`: starts at the pack browser, opens Settings with Select, lowers Countdown
+  Time from 3 to 2 s, closes with Select, and reopens/closes Settings from the song list,
+  difficulty screen, gameplay countdown and active gameplay (verifying audio/countdown
+  stay frozen while open); `Alpha` then uses the configured 2 s countdown and the pause
+  menu returns to the song list.
 - `failure`: uses the same fixture songs, opens `Alpha` at Beginner without autoplay and
   lets seven notes miss; the dance gauge reaches zero mid-song, the audio stops and the
   failure screen logs `screen=failure song=Alpha score=0 max_combo=0 gauge=0`, then Confirm
@@ -280,6 +302,8 @@ src/ps2/boot.c/.h          IOP reset, embedded modules (USB/BDM, SIO2/MMCE, HID)
 src/ps2/input.c/.h         libpad polling, USB HID mat polling, button bindings and edge detection
 src/iop/hidpad/            custom IOP USB HID dance mat driver (d2rpad:state)
 src/ps2/storage.c/.h       USB/MMCE song scan (mass:, mmce0:, mmce1:) and pack grouping/filtering
+src/ps2/settings.c/.h      Settings model (countdown time and future configurable rows)
+tests/host/test_settings.c Host tests for the settings model
 src/ps2/app.c/.h           Screen state machine: packs, songs, difficulty, gameplay, results, failure, messages
 src/ps2/audio.c/.h         audsrv streaming threads, resampling/prebuffer and audio-derived song clock
 src/ps2/audiodecode.c/.h   MP3 (libmad), OGG Vorbis and WAV streaming decoders

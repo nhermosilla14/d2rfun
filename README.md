@@ -71,7 +71,7 @@ files are written next to your songs.
 
 The game opens on a pack browser with an **All songs** entry plus every pack and its song
 count. **All songs** shows the combined library sorted by title; selecting a pack shows
-only its songs. Circle or Select returns from a song list to the pack browser.
+only its songs. Circle returns from a song list to the pack browser.
 
 ## Controls
 
@@ -79,14 +79,31 @@ only its songs. Circle or Select returns from a song list to the pack browser.
 | --- | --- | --- |
 | Move in menus | D-pad Up / Down | Up / Down arrow panels |
 | Confirm | Cross or Start | Cross face button or Start |
-| Back | Circle or Select | Circle face button or Select |
+| Back | Circle | Circle face button |
+| Open/close Settings (any screen) | Select | Select face button |
 | Hit lanes in gameplay | D-pad or Square / Cross / Triangle / Circle (left / down / up / right) | Four arrow panels |
 | Pause in gameplay | Start | Start |
-| Exit to song list in gameplay | Select | Select |
 
 The DragonRise USB mat also has face buttons that mirror the controller bindings, and it
 can be used at the same time as a regular controller. Its fifth center panel is not
 mapped. Holding a button or panel does not repeat menu moves.
+
+## Settings
+
+Press **Select** on any screen to open the Settings overlay. It opens over whatever you
+were doing; closing it returns you there. While Settings is open during gameplay, audio
+playback and the song clock stay paused; the countdown is frozen too.
+
+- **Up / Down** chooses a setting.
+- **Left / Right** changes its value.
+- **Circle** or **Select** closes Settings and returns to the previous screen.
+
+Current settings:
+
+- **Countdown Time** (0–15 seconds, default 3 seconds): how long the GET READY countdown
+  lasts before a song begins. Set it to 0 to start songs immediately. A changed value
+  applies the next time you start a song. Settings are kept for the current session and
+  reset when the game restarts.
 
 ## Gameplay
 
@@ -95,10 +112,11 @@ Choose a pack, choose a song, then choose a difficulty. Every `dance-single` cha
 Medium, Hard, Challenge and Edit (unknown or missing names appear afterwards, with
 missing names shown as "Normal").
 
-Starting a chart shows a 3-second **GET READY** countdown (3, 2, 1). The music stays paused
-while the arrows scroll in, and notes are not judged until the song starts, so songs whose
-first notes land right at the beginning are still playable. During the countdown you can
-press Select to return to the song list or Start to pause.
+Starting a chart shows a **GET READY** countdown (3 seconds by default; configurable in
+Settings) counting down 3, 2, 1. The music stays paused while the arrows scroll in, and
+notes are not judged until the song starts, so songs whose first notes land right at the
+beginning are still playable. During the countdown, Start opens the pause menu (to
+resume, restart or exit), and Select opens Settings.
 
 Arrows scroll toward the receptors at the top of the screen. Hit each arrow when it reaches
 its receptor:
@@ -130,8 +148,8 @@ Press Start during gameplay to open the pause menu:
 - **Exit to menu** stops the song and returns to the song list.
 
 While paused, audio playback and the song clock are frozen. Up/Down selects an option,
-Cross or Start confirms, and Circle or Select resumes. Select during gameplay quits
-straight to the song list.
+Cross or Start confirms, and Circle resumes. Use **Exit to menu** to stop the song and
+return to the song list; Select opens Settings instead.
 
 ## Troubleshooting
 

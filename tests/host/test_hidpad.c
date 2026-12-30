@@ -78,7 +78,7 @@ static void test_face_and_menu_buttons(void)
         {0x02, INPUT_LEFT},
         {0x04, INPUT_DOWN | INPUT_CONFIRM},
         {0x08, INPUT_RIGHT | INPUT_BACK},
-        {0x10, INPUT_BACK | INPUT_SELECT},
+        {0x10, INPUT_SELECT},
         {0x20, INPUT_CONFIRM | INPUT_START},
     };
     size_t i;

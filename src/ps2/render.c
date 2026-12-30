@@ -8,6 +8,7 @@
 #include "ps2/assets_meta.h"
 #include "ps2/font.h"
 #include "ps2/render.h"
+#include "ps2/settings.h"
 #include "ps2/storage.h"
 #include "ps2/texupload.h"
 
@@ -717,7 +718,7 @@ void render_gameplay(const char *title, const Chart *chart, const Gameplay *play
     char title_buf[64];
     char score_buf[24];
     char combo_buf[24];
-    char countdown_buf[8];
+    char countdown_buf[16];
     float timeline = countdown > 0.0f ? -countdown : now;
     int lane;
     int index;
@@ -803,9 +804,6 @@ void render_gameplay(const char *title, const Chart *chart, const Gameplay *play
         }
         if (value < 1) {
             value = 1;
-        }
-        if (value > 3) {
-            value = 3;
         }
         snprintf(countdown_buf, sizeof(countdown_buf), "%d", value);
         draw_text_shadow(RENDER_WIDTH / 2, 126, 22, COLOR_CYAN,
@@ -909,6 +907,72 @@ void render_results(const char *title, const Chart *chart, const Gameplay *play)
         y += RESULTS_LINE_STEP;
     }
     draw_footer("CROSS: CONTINUE");
+}
+
+void render_settings_menu(int selected)
+{
+    const int panel_x = 90;
+    const int panel_w = 460;
+    const int visible_rows = 5;
+    const int row_height = 42;
+    int count = settings_count();
+    int visible = count < visible_rows ? count : visible_rows;
+    int first = 0;
+    int panel_h = 52 + visible * row_height + 18;
+    int panel_y = (RENDER_HEIGHT - panel_h) / 2;
+    int row;
+
+    draw_solid(0.0f, 0.0f, (float)RENDER_WIDTH, (float)RENDER_HEIGHT,
+               RENDER_RGBA(4, 2, 16, 0x58));
+    draw_solid((float)panel_x, (float)panel_y, (float)(panel_x + panel_w),
+               (float)(panel_y + panel_h), RENDER_RGBA(12, 8, 34, 0x70));
+    draw_solid((float)panel_x, (float)panel_y, (float)(panel_x + panel_w),
+               (float)(panel_y + 2), COLOR_PLAQUE_EDGE);
+    draw_solid((float)panel_x, (float)(panel_y + panel_h - 2),
+               (float)(panel_x + panel_w), (float)(panel_y + panel_h),
+               COLOR_PLAQUE_EDGE);
+    draw_solid((float)panel_x, (float)panel_y, (float)(panel_x + 2),
+               (float)(panel_y + panel_h), COLOR_PLAQUE_EDGE);
+    draw_solid((float)(panel_x + panel_w - 2), (float)panel_y,
+               (float)(panel_x + panel_w), (float)(panel_y + panel_h),
+               COLOR_PLAQUE_EDGE);
+    draw_text_outline(RENDER_WIDTH / 2, panel_y + 10, 26, COLOR_YELLOW,
+                      FONT_ALIGN_CENTER, "SETTINGS");
+
+    if (count > visible_rows) {
+        first = selected - (visible_rows - 1);
+        if (first < 0) {
+            first = 0;
+        }
+        if (first > count - visible_rows) {
+            first = count - visible_rows;
+        }
+    }
+    for (row = 0; row < visible; row++) {
+        int index = first + row;
+        int box_x = panel_x + 24;
+        int box_w = panel_w - 48;
+        int box_h = 34;
+        int y = panel_y + 52 + row * row_height;
+        int is_selected = index == selected;
+        char value_buf[24];
+
+        draw_row_box(box_x, y, box_w, box_h, is_selected);
+        snprintf(value_buf, sizeof(value_buf), "%d %s",
+                 settings_value(index), settings_unit(index));
+        if (is_selected) {
+            draw_text_shadow(box_x + 16, y + 3, 20, COLOR_WHITE,
+                             FONT_ALIGN_LEFT, settings_label(index));
+            draw_text_shadow(box_x + box_w - 16, y + 4, 19, COLOR_CYAN,
+                             FONT_ALIGN_RIGHT, value_buf);
+        } else {
+            font_draw(box_x + 16, y + 3, 20, COLOR_SOFT, FONT_ALIGN_LEFT,
+                      settings_label(index));
+            font_draw(box_x + box_w - 16, y + 4, 19, COLOR_DIM,
+                      FONT_ALIGN_RIGHT, value_buf);
+        }
+    }
+    draw_footer("UP/DOWN: SELECT   LEFT/RIGHT: CHANGE   CIRCLE: CLOSE");
 }
 
 void render_failure(const char *title, const Chart *chart, const Gameplay *play)

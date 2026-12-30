@@ -26,8 +26,8 @@ DONE_TIMEOUT = 120.0
 POLL_INTERVAL = 0.1
 STOP_TIMEOUT = 5.0
 DEFAULT_SCENARIOS = (
-    "boot", "menu", "empty", "audio", "play", "countdown", "failure",
-    "difficulty", "direct", "pause", "library", "packs",
+    "boot", "menu", "empty", "audio", "play", "countdown", "settings",
+    "failure", "difficulty", "direct", "pause", "library", "packs",
 )
 ALPHA_DURATION = 10.0
 BETA_DURATION = 4.0
@@ -80,7 +80,7 @@ CHART_TEMPLATE = """#NOTES:
 
 
 def make_gamecfg(image_path):
-    return (
+    config = (
         "[EmuCore]\n"
         "EnableFastBoot = true\n"
         "EnablePINE = true\n"
@@ -91,6 +91,10 @@ def make_gamecfg(image_path):
         "Msd_subtype = 0\n"
         f"Msd_ImagePathMsd = {Path(image_path).resolve()}\n"
     )
+    renderer = os.environ.get("D2R_E2E_RENDERER")
+    if renderer:
+        config += f"\n[EmuCore/GS]\nRenderer = {renderer}\n"
+    return config
 
 
 def parse_result(text):
@@ -180,6 +184,10 @@ def prepare_failure(scenario_dir):
 
 def prepare_countdown(scenario_dir):
     return prepare_songs(scenario_dir, "countdown")
+
+
+def prepare_settings(scenario_dir):
+    return prepare_songs(scenario_dir, "settings")
 
 
 def prepare_difficulty(scenario_dir):
@@ -594,6 +602,139 @@ def check_countdown(events, _lines):
     return failures
 
 
+def check_settings(events, _lines):
+    failures = []
+    settings_events = [event for event in events if "settings" in event]
+    expected = [
+        ("open", "packs"), ("value", None), ("close", "packs"),
+        ("open", "songs"), ("close", "songs"),
+        ("open", "difficulty"), ("close", "difficulty"),
+        ("open", "gameplay"), ("close", "gameplay"),
+        ("open", "gameplay_active"), ("close", "gameplay_active"),
+    ]
+    if len(settings_events) < len(expected):
+        failures.append(
+            f"expected at least {len(expected)} settings events, "
+            f"got {len(settings_events)}"
+        )
+        return failures
+    for index, (kind, source) in enumerate(expected):
+        event = settings_events[index]
+        if event.get("settings") != kind:
+            failures.append(
+                f"settings event {index}: expected settings={kind}, got "
+                f"{event.get('settings')!r}"
+            )
+        if source is not None and event.get("from") != source:
+            failures.append(
+                f"settings event {index}: expected from={source}, got "
+                f"{event.get('from')!r}"
+            )
+    first_open = settings_events[0]
+    if first_open.get("selected") != "0" or first_open.get("items") != "1":
+        failures.append(
+            "settings open from packs: expected selected=0 items=1, got "
+            f"selected={first_open.get('selected')!r} "
+            f"items={first_open.get('items')!r}"
+        )
+    if first_open.get("countdown") != "3":
+        failures.append(
+            "settings open from packs: expected countdown=3, got "
+            f"{first_open.get('countdown')!r}"
+        )
+    value_event = settings_events[1]
+    if value_event.get("countdown") != "2":
+        failures.append(
+            f"settings value: expected countdown=2, got "
+            f"{value_event.get('countdown')!r}"
+        )
+    songs_open = settings_events[3]
+    if songs_open.get("countdown") != "2":
+        failures.append(
+            f"settings open from songs: expected countdown=2, got "
+            f"{songs_open.get('countdown')!r}"
+        )
+    if not any(event.get("screen") == "songlist" for event in events):
+        failures.append("expected a screen=songlist event")
+    if not any(event.get("screen") == "difficulty" for event in events):
+        failures.append("expected a screen=difficulty event")
+    if not any(event.get("screen") == "gameplay" for event in events):
+        failures.append("expected a screen=gameplay event")
+    if not events or events[-1].get("screen") != "songlist":
+        failures.append("expected final screen=songlist")
+
+    countdown = [
+        event for event in events
+        if event.get("countdown") in ("start", "mid", "done", "playing")
+    ]
+    stages = [event.get("countdown") for event in countdown]
+    if stages != ["start", "done", "playing"]:
+        failures.append(
+            f"countdown stages: expected ['start', 'done', 'playing'], got {stages!r}"
+        )
+    else:
+        try:
+            start_rem = float(countdown[0].get("remaining", ""))
+            start_time = float(countdown[0].get("time", ""))
+            done_time = float(countdown[1].get("time", ""))
+            playing_time = float(countdown[2].get("time", ""))
+        except ValueError:
+            failures.append("countdown event has invalid numeric value")
+            return failures
+        if not (1.8 <= start_rem <= 2.0):
+            failures.append(
+                f"countdown start remaining: expected ~2.0, got {start_rem:.3f}"
+            )
+        if abs(start_time) > 0.2:
+            failures.append(f"audio advanced at countdown start: {start_time:.3f}")
+        if abs(done_time) > 0.3:
+            failures.append(f"audio clock at countdown end out of range: {done_time:.3f}")
+        if playing_time < 0.5:
+            failures.append(f"audio did not advance after countdown: {playing_time:.3f}")
+
+    gameplay_open = settings_events[7]
+    gameplay_close = settings_events[8]
+    try:
+        open_rem = float(gameplay_open.get("remaining", ""))
+        open_time = float(gameplay_open.get("time", ""))
+        close_rem = float(gameplay_close.get("remaining", ""))
+        close_time = float(gameplay_close.get("time", ""))
+    except ValueError:
+        failures.append("gameplay settings event has invalid numeric value")
+        return failures
+    if not (1.0 <= open_rem <= 2.0):
+        failures.append(
+            f"settings open during countdown remaining out of range: {open_rem:.3f}"
+        )
+    if abs(open_time) > 0.2:
+        failures.append(f"audio advanced while settings open in countdown: {open_time:.3f}")
+    if abs(close_rem - open_rem) > 0.25:
+        failures.append(
+            "countdown moved while settings were open during gameplay: "
+            f"open={open_rem:.3f} close={close_rem:.3f}"
+        )
+    if abs(close_time) > 0.2:
+        failures.append(f"audio advanced after closing settings: {close_time:.3f}")
+    active_open = settings_events[9]
+    active_close = settings_events[10]
+    try:
+        active_open_time = float(active_open.get("time", ""))
+        active_close_time = float(active_close.get("time", ""))
+    except ValueError:
+        failures.append("active gameplay settings event has invalid time")
+        return failures
+    if active_open_time < 0.4:
+        failures.append(
+            f"settings opened from active gameplay too early: {active_open_time:.3f}"
+        )
+    if abs(active_close_time - active_open_time) > 0.25:
+        failures.append(
+            "audio clock moved while settings were open in gameplay: "
+            f"open={active_open_time:.3f} close={active_close_time:.3f}"
+        )
+    return failures
+
+
 def check_failure(events, _lines):
     failures = []
     if len(events) != 5:
@@ -876,6 +1017,7 @@ SCENARIOS = {
     "audio": {"prepare": prepare_audio, "check": check_audio},
     "play": {"prepare": prepare_play, "check": check_play},
     "countdown": {"prepare": prepare_countdown, "check": check_countdown},
+    "settings": {"prepare": prepare_settings, "check": check_settings},
     "failure": {"prepare": prepare_failure, "check": check_failure},
     "difficulty": {"prepare": prepare_difficulty, "check": check_difficulty},
     "direct": {"prepare": prepare_direct, "check": check_direct},

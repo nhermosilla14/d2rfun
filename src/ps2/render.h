@@ -50,6 +50,10 @@ void render_gameplay(const char *title, const Chart *chart, const Gameplay *play
 /* Translucent pause overlay with RESUME / RESTART / EXIT options. */
 void render_pause_menu(int selected);
 
+/* Translucent settings overlay with the ordered settings rows and current
+ * values; Up/Down selects, Left/Right changes the value. */
+void render_settings_menu(int selected);
+
 /* Results: plaque, song info, score, max combo and judgement counts. */
 void render_results(const char *title, const Chart *chart, const Gameplay *play);
 
