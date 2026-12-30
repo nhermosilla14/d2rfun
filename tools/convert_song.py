@@ -14,6 +14,7 @@ from pathlib import Path
 PACK_DEFAULT = "Custom"
 MAX_NAME_LENGTH = 64
 MUSIC_TAG_RE = re.compile(rb"#MUSIC[ \t]*:([^;]*);", re.IGNORECASE)
+NOTEDATA_TAG_RE = re.compile(rb"#[ \t]*NOTEDATA[ \t]*:", re.IGNORECASE)
 INVALID_NAME_RE = re.compile(r"[^A-Za-z0-9_-]+")
 
 
@@ -28,34 +29,51 @@ def sanitize_name(value, fallback):
     return sanitized or fallback
 
 
-def _find_sm_file(song_dir):
+def _find_simfile(song_dir):
     try:
-        sm_files = sorted(
-            entry
-            for entry in song_dir.iterdir()
-            if entry.is_file() and entry.name.lower().endswith(".sm")
-        )
+        files = [entry for entry in song_dir.iterdir() if entry.is_file()]
     except OSError as exc:
         raise ConvertError(f"cannot read song directory {song_dir}: {exc}") from exc
 
-    if not sm_files:
-        raise ConvertError(f"no .sm file found in {song_dir}")
-    if len(sm_files) > 1:
-        names = ", ".join(entry.name for entry in sm_files)
-        raise ConvertError(f"more than one .sm file found in {song_dir}: {names}")
-    return sm_files[0]
+    ssc_files = sorted(
+        entry for entry in files if entry.name.lower().endswith(".ssc")
+    )
+    sm_files = sorted(
+        entry for entry in files if entry.name.lower().endswith(".sm")
+    )
+
+    if ssc_files:
+        candidates = ssc_files
+        extension = ".ssc"
+    elif sm_files:
+        candidates = sm_files
+        extension = ".sm"
+    else:
+        raise ConvertError(f"no .sm or .ssc file found in {song_dir}")
+
+    if len(candidates) > 1:
+        names = ", ".join(entry.name for entry in candidates)
+        raise ConvertError(
+            f"more than one {extension} file found in {song_dir}: {names}"
+        )
+    return candidates[0], extension
 
 
-def _read_sm(sm_file):
+def _read_simfile(sim_file, extension):
     try:
-        sm_bytes = sm_file.read_bytes()
+        sim_bytes = sim_file.read_bytes()
     except OSError as exc:
-        raise ConvertError(f"cannot read {sm_file.name}: {exc}") from exc
+        raise ConvertError(f"cannot read {sim_file.name}: {exc}") from exc
 
-    match = MUSIC_TAG_RE.search(sm_bytes)
+    music_search = sim_bytes
+    if extension == ".ssc":
+        notedata = NOTEDATA_TAG_RE.search(sim_bytes)
+        if notedata is not None:
+            music_search = sim_bytes[: notedata.start()]
+    match = MUSIC_TAG_RE.search(music_search)
     if match is None:
-        raise ConvertError(f"no #MUSIC tag found in {sm_file.name}")
-    return sm_bytes, match
+        raise ConvertError(f"no #MUSIC tag found in {sim_file.name}")
+    return sim_bytes, match
 
 
 def _riff_pcm_tag(path):
@@ -185,22 +203,22 @@ def convert_song(song_dir, usb_root, pack=None, name=None):
     if not song_dir.is_dir():
         raise ConvertError(f"song directory not found: {song_dir}")
 
-    sm_file = _find_sm_file(song_dir)
-    sm_bytes, music_match = _read_sm(sm_file)
+    sim_file, extension = _find_simfile(song_dir)
+    sim_bytes, music_match = _read_simfile(sim_file, extension)
 
     music_value = music_match.group(1).decode("utf-8", "surrogateescape").strip()
     if not music_value:
-        raise ConvertError(f"#MUSIC tag is empty in {sm_file.name}")
+        raise ConvertError(f"#MUSIC tag is empty in {sim_file.name}")
 
     audio_path = song_dir / music_value.replace("\\", "/")
     if not audio_path.is_file():
         raise ConvertError(f"audio file not found: {audio_path}")
 
-    stem = sm_file.name[:-3]
+    stem = sim_file.name[: -len(extension)]
     if not stem:
-        raise ConvertError(f"invalid .sm file name: {sm_file.name}")
+        raise ConvertError(f"invalid {extension} file name: {sim_file.name}")
     wav_name = f"{stem}.wav"
-    sm_name = f"{stem}.sm"
+    sim_name = f"{stem}{extension}"
 
     wav_ready = _wav_is_ps2_ready(audio_path)
     if not wav_ready and shutil.which("ffmpeg") is None:
@@ -216,10 +234,10 @@ def convert_song(song_dir, usb_root, pack=None, name=None):
     song = sanitize_name(source_name, "song")
     pack_name = sanitize_name(PACK_DEFAULT if pack is None else pack, "pack")
 
-    new_sm = (
-        sm_bytes[: music_match.start(1)]
+    new_sim = (
+        sim_bytes[: music_match.start(1)]
         + os.fsencode(wav_name)
-        + sm_bytes[music_match.end(1) :]
+        + sim_bytes[music_match.end(1) :]
     )
 
     pack_dir = usb_root / "D2R" / "SONGS" / pack_name
@@ -235,7 +253,7 @@ def convert_song(song_dir, usb_root, pack=None, name=None):
     try:
         _remove_path(temp_dir)
         temp_dir.mkdir()
-        (temp_dir / sm_name).write_bytes(new_sm)
+        (temp_dir / sim_name).write_bytes(new_sim)
         if wav_ready:
             shutil.copyfile(audio_path, temp_dir / wav_name)
         else:
@@ -256,7 +274,7 @@ def main(argv=None):
         description="Convert a StepMania song folder into a D2R song folder."
     )
     parser.add_argument(
-        "song_dir", help="StepMania song folder containing one .sm file"
+        "song_dir", help="StepMania song folder containing one .sm or .ssc file"
     )
     parser.add_argument(
         "--out", required=True, help="USB drive root; output goes under D2R/SONGS/"

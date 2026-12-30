@@ -49,6 +49,39 @@ def make_sm_bytes(music="audio.wav", music_tag=b"#MUSIC"):
     return b"".join(parts)
 
 
+def make_ssc_bytes(
+    music="audio.wav", music_tag=b"#MUSIC", chart_music=b"chart_audio.wav"
+):
+    parts = [
+        b"// generated test simfile\r\n",
+        b"#VERSION:0.83;\r\n",
+        b"#TITLE:Song Title;\r\n",
+        b"#ARTIST:Artist Name;\r\n",
+        b"#OFFSET:-0.050;\r\n",
+        b"#BPMS:0.000=120.000;\r\n",
+        b"#STOPS:;\r\n",
+        b"#DELAYS:1.000=0.500;\r\n",
+        music_tag + b":" + music.encode("utf-8") + b";\r\n",
+        b"#NOTEDATA:;\r\n",
+        b"#CHARTNAME:First Chart;\r\n",
+        b"#STEPSTYPE:dance-single;\r\n",
+        b"#DIFFICULTY:Easy;\r\n",
+        b"#METER:2;\r\n",
+        b"#MUSIC:" + chart_music + b";\r\n",
+        b"#NOTES:\r\n",
+        b"0000\r\n",
+        b";\r\n",
+        b"#NOTEDATA:;\r\n",
+        b"#STEPSTYPE:dance-single;\r\n",
+        b"#DIFFICULTY:Hard;\r\n",
+        b"#METER:8;\r\n",
+        b"#NOTES:\r\n",
+        b"1000\r\n",
+        b";\r\n",
+    ]
+    return b"".join(parts)
+
+
 def snapshot(directory):
     return {
         str(path.relative_to(directory)): path.read_bytes()
@@ -277,10 +310,108 @@ class ConvertSongTest(unittest.TestCase):
         self.assertEqual(snapshot(output), previous)
         self.assertEqual(work_dirs(self.usb_root), [])
 
-    def test_error_no_sm_file(self):
+    def test_ssc_conversion_with_wav_copy_without_ffmpeg(self):
+        source_ssc = self.song_dir / "MySong.ssc"
+        source_bytes = make_ssc_bytes("audio.wav")
+        source_ssc.write_bytes(source_bytes)
+        source_audio = self.song_dir / "audio.wav"
+        write_wav(source_audio)
+        before = snapshot(self.song_dir)
+
+        empty_bin = self.root / "no-ffmpeg"
+        empty_bin.mkdir()
+        with mock.patch.dict(os.environ, {"PATH": str(empty_bin)}):
+            output = convert_song(self.song_dir, self.usb_root)
+
+        expected = self.usb_root / "D2R" / "SONGS" / "Custom" / "song"
+        self.assertEqual(output, expected)
+        self.assertEqual(
+            sorted(path.name for path in output.iterdir()),
+            ["MySong.ssc", "MySong.wav"],
+        )
+        self.assertEqual(
+            (output / "MySong.wav").read_bytes(), source_audio.read_bytes()
+        )
+        output_ssc = (output / "MySong.ssc").read_bytes()
+        expected_ssc = source_bytes.replace(
+            b"#MUSIC:audio.wav;", b"#MUSIC:MySong.wav;"
+        )
+        self.assertEqual(output_ssc, expected_ssc)
+        for tag in (
+            b"#VERSION:0.83;",
+            b"#TITLE:Song Title;",
+            b"#ARTIST:Artist Name;",
+            b"#DELAYS:1.000=0.500;",
+            b"#MUSIC:chart_audio.wav;",
+            b"#NOTEDATA:;\r\n",
+            b"#STEPSTYPE:dance-single;",
+            b"#NOTES:\r\n",
+        ):
+            self.assertIn(tag, output_ssc)
+        self.assertEqual(snapshot(self.song_dir), before)
+        self.assertEqual(work_dirs(self.usb_root), [])
+
+    def test_ssc_extension_and_music_tag_are_case_insensitive(self):
+        source_ssc = self.song_dir / "MySong.SSC"
+        source_bytes = make_ssc_bytes("audio.wav", music_tag=b"#music")
+        source_ssc.write_bytes(source_bytes)
+        write_wav(self.song_dir / "audio.wav")
+
+        output = convert_song(self.song_dir, self.usb_root)
+        self.assertEqual(
+            sorted(path.name for path in output.iterdir()),
+            ["MySong.ssc", "MySong.wav"],
+        )
+        expected_ssc = source_bytes.replace(
+            b"#music:audio.wav;", b"#music:MySong.wav;"
+        )
+        self.assertEqual((output / "MySong.ssc").read_bytes(), expected_ssc)
+
+    def test_ssc_preferred_over_sm_even_with_multiple_sm(self):
+        (self.song_dir / "Other.sm").write_bytes(make_sm_bytes("audio.wav"))
+        (self.song_dir / "Second.sm").write_bytes(make_sm_bytes("audio.wav"))
+        (self.song_dir / "MySong.ssc").write_bytes(make_ssc_bytes("audio.wav"))
+        write_wav(self.song_dir / "audio.wav")
+
+        output = convert_song(self.song_dir, self.usb_root)
+        self.assertEqual(
+            sorted(path.name for path in output.iterdir()),
+            ["MySong.ssc", "MySong.wav"],
+        )
+        self.assertIn(
+            b"#MUSIC:MySong.wav;", (output / "MySong.ssc").read_bytes()
+        )
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg not available; skipping")
+    def test_ssc_nonconforming_wav_converted_with_ffmpeg(self):
+        ssc_bytes = make_ssc_bytes("audio.wav")
+        (self.song_dir / "MySong.ssc").write_bytes(ssc_bytes)
+        write_wav(self.song_dir / "audio.wav", rate=22050, channels=1, frames=2205)
+        before = snapshot(self.song_dir)
+
+        output = convert_song(self.song_dir, self.usb_root)
+
+        self.assertEqual(
+            sorted(path.name for path in output.iterdir()),
+            ["MySong.ssc", "MySong.wav"],
+        )
+        with wave.open(str(output / "MySong.wav"), "rb") as wav:
+            self.assertEqual(wav.getcomptype(), "NONE")
+            self.assertEqual(wav.getnchannels(), 2)
+            self.assertEqual(wav.getsampwidth(), 2)
+            self.assertEqual(wav.getframerate(), 48000)
+            self.assertGreater(wav.getnframes(), 0)
+        expected_ssc = ssc_bytes.replace(
+            b"#MUSIC:audio.wav;", b"#MUSIC:MySong.wav;"
+        )
+        self.assertEqual((output / "MySong.ssc").read_bytes(), expected_ssc)
+        self.assertEqual(snapshot(self.song_dir), before)
+        self.assertEqual(work_dirs(self.usb_root), [])
+
+    def test_error_no_sm_or_ssc_file(self):
         write_wav(self.song_dir / "audio.wav")
         result = self.run_cli(self.song_dir, "--out", self.usb_root)
-        self.assert_cli_error(result, ".sm")
+        self.assert_cli_error(result, "no .sm or .ssc file found")
         self.assertFalse((self.usb_root / "D2R").exists())
 
     def test_error_two_sm_files(self):
@@ -288,7 +419,26 @@ class ConvertSongTest(unittest.TestCase):
         (self.song_dir / "a.sm").write_bytes(make_sm_bytes("audio.wav"))
         (self.song_dir / "b.SM").write_bytes(make_sm_bytes("audio.wav"))
         result = self.run_cli(self.song_dir, "--out", self.usb_root)
-        self.assert_cli_error(result, "sm")
+        self.assert_cli_error(result, "more than one .sm")
+        self.assertFalse((self.usb_root / "D2R").exists())
+
+    def test_error_two_ssc_files(self):
+        write_wav(self.song_dir / "audio.wav")
+        (self.song_dir / "a.ssc").write_bytes(make_ssc_bytes("audio.wav"))
+        (self.song_dir / "b.SSC").write_bytes(make_ssc_bytes("audio.wav"))
+        (self.song_dir / "c.sm").write_bytes(make_sm_bytes("audio.wav"))
+        result = self.run_cli(self.song_dir, "--out", self.usb_root)
+        self.assert_cli_error(result, "more than one .ssc")
+        self.assertFalse((self.usb_root / "D2R").exists())
+
+    def test_error_ssc_missing_global_music_tag(self):
+        content = make_ssc_bytes("audio.wav").replace(
+            b"#MUSIC:audio.wav;\r\n", b""
+        )
+        (self.song_dir / "MySong.ssc").write_bytes(content)
+        write_wav(self.song_dir / "audio.wav")
+        result = self.run_cli(self.song_dir, "--out", self.usb_root)
+        self.assert_cli_error(result, "#music")
         self.assertFalse((self.usb_root / "D2R").exists())
 
     def test_error_missing_music_tag(self):

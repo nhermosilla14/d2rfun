@@ -87,6 +87,13 @@ files are written next to your songs.
 - Up to 1024 songs are listed across all devices. If the same pack name exists on USB and
   an MMCE card, the packs are merged.
 
+An optional converter (`tools/convert_song.py`) can arrange a song folder into
+`D2R/SONGS/<pack>/<song>/` and convert its audio to 48 kHz WAV. It accepts one `.sm` or
+`.ssc` file per folder (case-insensitive, preferring `.ssc` when both exist), writes
+`<stem>.sm` or `<stem>.ssc` with the global `#MUSIC` rewritten to `<stem>.wav`, and errors
+if the folder has no `.sm`/`.ssc` file or multiple files of the preferred extension. See
+[DEVELOPMENT.md](DEVELOPMENT.md#optional-song-converter).
+
 The game opens on a pack browser with an **All songs** entry plus every pack and its song
 count. **All songs** shows the combined library sorted by title; selecting a pack shows
 only its songs. Circle returns from a song list to the pack browser.

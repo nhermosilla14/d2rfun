@@ -101,13 +101,18 @@ a 48 kHz WAV for lower PS2 decode load, or generating end-to-end fixtures:
 python3 tools/convert_song.py <song_dir> --out <usb_root> [--pack <pack>] [--name <song>]
 ```
 
+- The source folder must contain a single `.sm` or `.ssc` file (case-insensitive). When
+  both exist, `.ssc` is preferred; multiple files of the chosen extension fail with an
+  error, and a folder with neither fails with `no .sm or .ssc file found`.
 - Output goes to `<usb_root>/D2R/SONGS/<pack>/<song>/`.
 - `<pack>` defaults to `Custom` and `<song>` defaults to the source folder name. Both are
   reduced to ASCII letters, digits, `_` and `-` (runs of other characters become `_`,
   leading/trailing `_` are trimmed, length is capped at 64 characters).
-- The output folder contains `<stem>.sm` and `<stem>.wav`, where `<stem>` is the source
-  `.sm` name without its extension. The `.sm` is copied unchanged except `#MUSIC`, which
-  is rewritten to `<stem>.wav`.
+- The output folder contains `<stem>.ssc` and `<stem>.wav` for a `.ssc` source, or
+  `<stem>.sm` and `<stem>.wav` for a `.sm` source, where `<stem>` is the source simfile
+  name without its extension. The simfile is copied unchanged except its first (global)
+  `#MUSIC` tag, which is rewritten to `<stem>.wav`; `.ssc` per-chart `#MUSIC` tags are
+  left untouched.
 - A WAV source that is already 16-bit, 48000 Hz stereo PCM is copied unchanged. OGG, MP3
   and non-conforming WAV sources require `ffmpeg` on `PATH`; the converter produces a
   16-bit, 48000 Hz stereo PCM WAV (the SPU2's native rate).
@@ -186,9 +191,11 @@ then runs the Python unittest suite.
   44.1 -> 48 kHz length and constant preservation, 8 -> 48 kHz sine range/mono duplication,
   small-chunk feeding, finish flush and push-after-finish rejection.
 - `tests/test_convert_song.py` covers the optional song converter: WAV-only songs (48 kHz
-  output), sanitization, overwrite and atomic failure, error cases, and `ffmpeg` conversion.
-  OGG/MP3 and non-conforming WAV tests use `ffmpeg` when it is installed and are skipped
-  otherwise.
+  output), sanitization, overwrite and atomic failure, error cases, `ffmpeg` conversion,
+  and `.ssc` conversion (output naming, global `#MUSIC` rewrite with chart blocks
+  preserved, `.ssc` preference over `.sm`, multiple same-extension errors, missing-file
+  error text and case-insensitive `.SSC`). OGG/MP3 and non-conforming WAV tests use
+  `ffmpeg` when it is installed and are skipped otherwise.
 
 ### PCSX2 end-to-end test
 
