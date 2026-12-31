@@ -106,12 +106,12 @@
 #define HOLD_CAP_HEIGHT 10.0f
 
 #define RESULTS_SCORE_Y 194
-#define RESULTS_COMBO_Y 256
+#define RESULTS_COMBO_Y 238
 #define RESULTS_LINES_Y 266
 #define RESULTS_LINE_STEP 15
-#define RESULTS_STATS_Y 356
-#define RESULTS_MINES_Y 372
-#define RESULTS_FULL_COMBO_Y 390
+#define RESULTS_STATS_Y 367
+#define RESULTS_MINES_Y 383
+#define RESULTS_FULL_COMBO_Y 399
 
 /* Dance gauge slots measured from the HUD background. */
 #define GAUGE_SLOT_COUNT 19
