@@ -35,6 +35,20 @@ typedef enum {
     NOTE_KIND_FAKE
 } NoteKind;
 
+/* StepMania note quantization types (NoteType order). A 192nd note clamps to
+ * the last noteskin color. */
+typedef enum {
+    NOTE_TYPE_4TH = 0,
+    NOTE_TYPE_8TH,
+    NOTE_TYPE_12TH,
+    NOTE_TYPE_16TH,
+    NOTE_TYPE_24TH,
+    NOTE_TYPE_32ND,
+    NOTE_TYPE_48TH,
+    NOTE_TYPE_64TH,
+    NOTE_TYPE_192ND
+} NoteType;
+
 /* Sustained-note lifecycle state. */
 typedef enum {
     HOLD_IDLE = 0,
@@ -65,6 +79,7 @@ typedef struct {
     uint8_t kind;
     uint8_t hold_state;
     int16_t keysound_index; /* 0..32767, or -1 when absent. */
+    uint8_t note_type;      /* NoteType from the note's (head) beat. */
 } Note;
 
 typedef struct {

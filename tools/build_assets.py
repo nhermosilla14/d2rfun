@@ -34,6 +34,7 @@ BG_TILES = (
 FONT_PATH = REPO / "assets" / "fonts" / "Montserrat-BlackItalic.ttf"
 FONT_REF_SIZE = 40
 FONT_ATLAS_W = 512
+SPLASH_CREDIT = "by @nhermosilla14"
 
 
 def to_gs_alpha(a):
@@ -92,6 +93,17 @@ def make_backgrounds():
     left = max(0, (splash_src.width - crop_w) // 2)
     splash_src = splash_src.crop((left, 0, left + crop_w, splash_src.height))
     splash = splash_src.resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
+    splash_draw = ImageDraw.Draw(splash)
+    splash_font = ImageFont.truetype(str(FONT_PATH), 22)
+    splash_draw.text(
+        (WIDTH // 2, HEIGHT - 16),
+        SPLASH_CREDIT,
+        font=splash_font,
+        anchor="ms",
+        fill=(255, 255, 255),
+        stroke_width=2,
+        stroke_fill=(0, 0, 0),
+    )
 
     stage.save(PREVIEW / "preview_stage.png")
     menu.save(PREVIEW / "preview_menu.png")
@@ -107,6 +119,19 @@ def make_backgrounds():
 
 # --- Arrow sprites extracted from the reference design -----------------------
 
+ARROW_LANES = ("left", "down", "up", "right")
+RECEPTOR_GREY = (118, 120, 124)
+STEPMANIA_NOTE_COLORS = (
+    (224, 48, 16),    # 4th
+    (0, 104, 224),    # 8th
+    (88, 224, 16),    # 12th
+    (224, 192, 0),    # 16th
+    (112, 0, 224),    # 24th
+    (0, 224, 128),    # 32nd
+    (224, 0, 96),     # 48th
+    (112, 144, 96),   # 64th and 192nd (clamped)
+)
+ARROW_SPRITE_COUNT = len(ARROW_LANES) * (2 + len(STEPMANIA_NOTE_COLORS))
 CONTENT_BOX = (8, 146, 8 + 1238, 146 + 905)
 ARROW_BOXES = {
     "receptor_left": (342, 158, 465, 285),
@@ -209,6 +234,24 @@ def colorize_note(im, rgb):
     return out
 
 
+def make_white_silhouette(im):
+    """White sprite with the cutout's alpha, used for receptor overlays."""
+    src = im.convert("RGBA")
+    out = Image.new("RGBA", src.size, (255, 255, 255, 0))
+    sp = src.load()
+    op = out.load()
+    for y in range(src.height):
+        for x in range(src.width):
+            _, _, _, a = sp[x, y]
+            if a:
+                op[x, y] = (255, 255, 255, a)
+    return out
+
+
+def resize_arrow(im):
+    return pad_square(im).resize((ARROW_SIZE, ARROW_SIZE), Image.Resampling.LANCZOS)
+
+
 def make_arrows():
     designer = Image.open(SRC / "Designer.png").convert("RGBA")
     content = designer.crop(CONTENT_BOX)
@@ -217,61 +260,75 @@ def make_arrows():
     for name, box in ARROW_BOXES.items():
         raw[name] = extract_cutout(content, box)
 
-    note_colors = {
-        "note_left": (255, 42, 214),
-        "note_up": (48, 255, 48),
-        "note_right": (255, 150, 12),
-    }
-    notes = {"note_down": raw["note_down"]}
-    # Pillow's rotate is counter-clockwise: down arrow -> right arrow at 90.
-    notes["note_right"] = colorize_note(
-        raw["note_down"].rotate(90, expand=True, resample=Image.Resampling.BICUBIC),
-        note_colors["note_right"],
-    )
-    notes["note_left"] = colorize_note(
-        raw["note_down"].rotate(-90, expand=True, resample=Image.Resampling.BICUBIC),
-        note_colors["note_left"],
-    )
-    notes["note_up"] = colorize_note(
-        raw["note_down"].rotate(180, expand=True, resample=Image.Resampling.BICUBIC),
-        note_colors["note_up"],
-    )
+    receptors = {}
+    flashes = {}
+    for lane in ARROW_LANES:
+        cutout = raw[f"receptor_{lane}"]
+        receptors[lane] = resize_arrow(colorize_note(cutout, RECEPTOR_GREY))
+        flashes[lane] = resize_arrow(make_white_silhouette(cutout))
 
+    # Pillow's rotate is counter-clockwise: down arrow -> right arrow at 90.
+    note_shapes = {
+        "down": raw["note_down"],
+        "right": raw["note_down"].rotate(
+            90, expand=True, resample=Image.Resampling.BICUBIC
+        ),
+        "left": raw["note_down"].rotate(
+            -90, expand=True, resample=Image.Resampling.BICUBIC
+        ),
+        "up": raw["note_down"].rotate(
+            180, expand=True, resample=Image.Resampling.BICUBIC
+        ),
+    }
+    notes = {}
+    for lane in ARROW_LANES:
+        for color_index, rgb in enumerate(STEPMANIA_NOTE_COLORS):
+            notes[(lane, color_index)] = resize_arrow(
+                colorize_note(note_shapes[lane], rgb)
+            )
+
+    # Blob layout: 4 grey receptors, 4 lanes x 8 color notes, 4 flash.
     order = []
     blob = bytearray()
-    for lane in ("left", "down", "up", "right"):
-        name = f"receptor_{lane}"
-        im = pad_square(raw[name]).resize(
-            (ARROW_SIZE, ARROW_SIZE), Image.Resampling.LANCZOS
-        )
-        order.append(name)
-        blob.extend(image_to_gs_rgba(im))
-    for lane in ("left", "down", "up", "right"):
-        name = f"note_{lane}"
-        im = pad_square(notes[name]).resize(
-            (ARROW_SIZE, ARROW_SIZE), Image.Resampling.LANCZOS
-        )
-        order.append(name)
-        blob.extend(image_to_gs_rgba(im))
+    for lane in ARROW_LANES:
+        order.append(f"receptor_{lane}")
+        blob.extend(image_to_gs_rgba(receptors[lane]))
+    for lane in ARROW_LANES:
+        for color_index in range(len(STEPMANIA_NOTE_COLORS)):
+            order.append(f"note_{lane}_{color_index}")
+            blob.extend(image_to_gs_rgba(notes[(lane, color_index)]))
+    for lane in ARROW_LANES:
+        order.append(f"flash_{lane}")
+        blob.extend(image_to_gs_rgba(flashes[lane]))
 
     (OUT / "arrows.bin").write_bytes(bytes(blob))
 
     # Preview montage on the dark blue background for visual checks.
-    montage = Image.new("RGBA", (ARROW_SIZE * 8 + 90, ARROW_SIZE + 20), (20, 20, 50, 255))
-    offset = 10
-    idx = 0
-    for lane in ("left", "down", "up", "right"):
-        im = pad_square(raw[f"receptor_{lane}"]).resize(
-            (ARROW_SIZE, ARROW_SIZE), Image.Resampling.LANCZOS
+    columns = len(STEPMANIA_NOTE_COLORS)
+    gap = 10
+    margin = 10
+    width = margin * 2 + columns * ARROW_SIZE + (columns - 1) * gap
+    height = margin * 2 + 5 * ARROW_SIZE + 4 * gap
+    montage = Image.new("RGBA", (width, height), (20, 20, 50, 255))
+    for index, lane in enumerate(ARROW_LANES):
+        montage.alpha_composite(
+            receptors[lane],
+            (margin + index * (ARROW_SIZE + gap), margin),
         )
-        montage.alpha_composite(im, (offset + idx * (ARROW_SIZE + 10), 10))
-        idx += 1
-    for lane in ("left", "down", "up", "right"):
-        im = pad_square(notes[f"note_{lane}"]).resize(
-            (ARROW_SIZE, ARROW_SIZE), Image.Resampling.LANCZOS
+        montage.alpha_composite(
+            flashes[lane],
+            (
+                margin + (index + len(ARROW_LANES)) * (ARROW_SIZE + gap),
+                margin,
+            ),
         )
-        montage.alpha_composite(im, (offset + idx * (ARROW_SIZE + 10), 10))
-        idx += 1
+    for row, lane in enumerate(ARROW_LANES):
+        y = margin + (row + 1) * (ARROW_SIZE + gap)
+        for color_index in range(columns):
+            montage.alpha_composite(
+                notes[(lane, color_index)],
+                (margin + color_index * (ARROW_SIZE + gap), y),
+            )
     montage.save(PREVIEW / "preview_arrows.png")
     return order
 
@@ -386,6 +443,10 @@ def make_font():
     lines.append(f"#define ASSET_FONT_ASCENT {ascent}")
     lines.append(f"#define ASSET_FONT_DESCENT {descent}")
     lines.append(f"#define ASSET_ARROW_SIZE {ARROW_SIZE}")
+    lines.append(
+        f"#define ASSET_NOTE_COLOR_COUNT {len(STEPMANIA_NOTE_COLORS)}"
+    )
+    lines.append(f"#define ASSET_ARROW_COUNT {ARROW_SPRITE_COUNT}")
     lines.append(f"#define ASSET_TILE_COUNT {len(BG_TILES)}")
     lines.append("")
     lines.append("typedef struct { uint16_t x, y, w, h; } AssetTile;")

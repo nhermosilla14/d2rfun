@@ -27,8 +27,8 @@ POLL_INTERVAL = 0.1
 STOP_TIMEOUT = 5.0
 DEFAULT_SCENARIOS = (
     "boot", "menu", "empty", "audio", "play", "countdown", "settings",
-    "failure", "difficulty", "direct", "sustained", "specials", "pause",
-    "library", "packs",
+    "failure", "difficulty", "direct", "sustained", "specials", "noteskin",
+    "pause", "library", "packs",
 )
 ALPHA_DURATION = 10.0
 BETA_DURATION = 4.0
@@ -43,6 +43,29 @@ SUSTAIN_ROWS = (
 SPECIALS_ROWS = (
     "1000\n0L00\n00M0\n000F\n,\n"
     "1[0]K00\n0100\n0010\n0001"
+)
+
+
+def build_measure(rows, entries):
+    lines = ["0000"] * rows
+    for row, cells in entries.items():
+        lines[row] = cells
+    return "\n".join(lines)
+
+
+# Row 1 of each measure has the target quantization; lanes cover all four
+# columns, plus a hold, lift, fake and mine at other rows.
+NOTESKIN_ROWS = ",\n".join(
+    [
+        build_measure(4, {0: "2000", 1: "0100", 2: "3000", 3: "000L"}),
+        build_measure(8, {1: "0010", 3: "F000", 5: "0M00"}),
+        build_measure(12, {1: "0001"}),
+        build_measure(16, {1: "1000"}),
+        build_measure(24, {1: "0100"}),
+        build_measure(32, {1: "0010"}),
+        build_measure(48, {1: "0001"}),
+        build_measure(64, {1: "1000"}),
+    ]
 )
 ALPHA_CHARTS = (
     ("Beginner", 1, ALPHA_ROWS),
@@ -75,6 +98,13 @@ SONG_TEMPLATE = """#TITLE:{name};
 #ARTIST:Artist {name};
 #OFFSET:0.000;
 #BPMS:0.000=120.000;
+#STOPS:;
+#MUSIC:audio.wav;
+{charts}"""
+NOTESKIN_SONG_TEMPLATE = """#TITLE:Noteskin;
+#ARTIST:Artist;
+#OFFSET:0.000;
+#BPMS:0.000=240.000;
 #STOPS:;
 #MUSIC:audio.wav;
 {charts}"""
@@ -335,6 +365,24 @@ def prepare_specials(scenario_dir):
         "D2R/TEST.TXT": b"specials\n",
         "D2R/SONGS/Test/Specials/Specials.sm": sm_text.encode("utf-8"),
         "D2R/SONGS/Test/Specials/audio.wav": audio_path.read_bytes(),
+    }
+
+
+def prepare_noteskin(scenario_dir):
+    work = scenario_dir / "noteskin_src"
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir(parents=True)
+    audio_path = work / "audio.wav"
+    write_sine_wav(audio_path, frequency=440.0, duration=10.0, rate=48000)
+    charts = CHART_TEMPLATE.format(
+        difficulty="Easy", meter=2, rows=NOTESKIN_ROWS
+    )
+    sm_text = NOTESKIN_SONG_TEMPLATE.format(charts=charts)
+    return {
+        "D2R/TEST.TXT": b"noteskin\n",
+        "D2R/SONGS/Test/Noteskin/Noteskin.sm": sm_text.encode("utf-8"),
+        "D2R/SONGS/Test/Noteskin/audio.wav": audio_path.read_bytes(),
     }
 
 
@@ -1117,6 +1165,90 @@ def check_specials(events, _lines):
     return failures
 
 
+def check_noteskin(events, _lines):
+    failures = []
+    if len(events) != 5:
+        failures.append(f"expected 5 events, got {len(events)}")
+        return failures
+    expected_screens = [
+        "songlist", "difficulty", "gameplay", "results", "songlist",
+    ]
+    for index, expected in enumerate(expected_screens):
+        actual = events[index].get("screen")
+        if actual != expected:
+            failures.append(
+                f"event {index}: expected screen={expected}, got {actual!r}"
+            )
+
+    first = events[0]
+    if first.get("songs") != "1" or first.get("titles") != "Noteskin":
+        failures.append(
+            "songlist event: expected songs=1 titles=Noteskin, got "
+            f"songs={first.get('songs')!r} titles={first.get('titles')!r}"
+        )
+    difficulty = events[1]
+    if difficulty.get("song") != "Noteskin":
+        failures.append(
+            f"difficulty event: expected song=Noteskin, got "
+            f"{difficulty.get('song')!r}"
+        )
+    if difficulty.get("selected") != "0":
+        failures.append(
+            "difficulty event: expected selected=0, got "
+            f"{difficulty.get('selected')!r}"
+        )
+    if difficulty.get("difficulties") != "Easy:2":
+        failures.append(
+            "difficulty event: expected difficulties=Easy:2, got "
+            f"{difficulty.get('difficulties')!r}"
+        )
+    gameplay = events[2]
+    if gameplay.get("song") != "Noteskin":
+        failures.append(
+            f"gameplay event: expected song=Noteskin, got "
+            f"{gameplay.get('song')!r}"
+        )
+    if gameplay.get("difficulty") != "Easy":
+        failures.append(
+            "gameplay event: expected difficulty=Easy, got "
+            f"{gameplay.get('difficulty')!r}"
+        )
+    if gameplay.get("meter") != "2":
+        failures.append(
+            f"gameplay event: expected meter=2, got {gameplay.get('meter')!r}"
+        )
+
+    results = events[3]
+    expected = {
+        "song": "Noteskin",
+        "score": "100000000",
+        "max_combo": "10",
+        "marvelous": "10",
+        "perfect": "0",
+        "great": "0",
+        "good": "0",
+        "boo": "0",
+        "miss": "0",
+        "holds": "1",
+        "held": "1",
+        "letgo": "0",
+        "missed": "0",
+        "full_combo": "1",
+        "mines": "1",
+        "mine_hits": "0",
+        "mines_avoided": "1",
+        "lifts": "1",
+        "lift_hits": "1",
+        "fakes": "1",
+    }
+    for key, value in expected.items():
+        if results.get(key) != value:
+            failures.append(
+                f"results {key}: expected {value}, got {results.get(key)!r}"
+            )
+    return failures
+
+
 def check_pause(events, _lines):
     failures = []
     first = events[0] if events else {}
@@ -1233,6 +1365,7 @@ SCENARIOS = {
     "direct_ogg": {"prepare": prepare_direct_ogg, "check": check_direct},
     "sustained": {"prepare": prepare_sustained, "check": check_sustained},
     "specials": {"prepare": prepare_specials, "check": check_specials},
+    "noteskin": {"prepare": prepare_noteskin, "check": check_noteskin},
     "pause": {"prepare": prepare_pause, "check": check_pause},
     "library": {"prepare": prepare_library, "check": check_library},
     "packs": {"prepare": prepare_packs, "check": check_packs},

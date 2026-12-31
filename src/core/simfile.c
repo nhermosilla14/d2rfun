@@ -410,6 +410,44 @@ static SimError append_keysound_event(Chart *out, float beat, int16_t index)
     return SIM_OK;
 }
 
+/* StepMania 48 rows per beat, classified in NoteType order. Nearest rounding
+ * is explicit because the PS2 lrintf truncates instead of rounding. */
+static uint8_t note_type_for_beat(float beat)
+{
+    float scaled = beat * 48.0f;
+    long row = (long)(scaled >= 0.0f ? scaled + 0.5f : scaled - 0.5f);
+    long mod = row % 192;
+
+    if (mod < 0) {
+        mod += 192;
+    }
+    if (mod % 48 == 0) {
+        return NOTE_TYPE_4TH;
+    }
+    if (mod % 24 == 0) {
+        return NOTE_TYPE_8TH;
+    }
+    if (mod % 16 == 0) {
+        return NOTE_TYPE_12TH;
+    }
+    if (mod % 12 == 0) {
+        return NOTE_TYPE_16TH;
+    }
+    if (mod % 8 == 0) {
+        return NOTE_TYPE_24TH;
+    }
+    if (mod % 6 == 0) {
+        return NOTE_TYPE_32ND;
+    }
+    if (mod % 4 == 0) {
+        return NOTE_TYPE_48TH;
+    }
+    if (mod % 3 == 0) {
+        return NOTE_TYPE_64TH;
+    }
+    return NOTE_TYPE_192ND;
+}
+
 static SimError parse_measure(Chart *out, const char *begin, const char *end,
                               int measure, int open_heads[SIM_LANES])
 {
@@ -434,6 +472,8 @@ static SimError parse_measure(Chart *out, const char *begin, const char *end,
     int index = 0;
     while (next_row(&emit_cur, &row, &too_long)) {
         float beat = measure_beat + (float)index * step;
+        uint8_t note_type = note_type_for_beat(beat);
+
         for (int col = 0; col < row.count; col++) {
             char sym = row.symbol[col];
             int16_t keysound = row.keysound[col];
@@ -453,6 +493,7 @@ static SimError parse_measure(Chart *out, const char *begin, const char *end,
                 note->lane = (uint8_t)col;
                 note->kind = NOTE_KIND_TAP;
                 note->keysound_index = keysound;
+                note->note_type = note_type;
             } else if (sym == '2' || sym == '4') {
                 note = append_note(out);
                 if (note == NULL) {
@@ -463,6 +504,7 @@ static SimError parse_measure(Chart *out, const char *begin, const char *end,
                 note->lane = (uint8_t)col;
                 note->kind = sym == '2' ? NOTE_KIND_HOLD : NOTE_KIND_ROLL;
                 note->keysound_index = keysound;
+                note->note_type = note_type;
                 open_heads[col] = out->note_count - 1;
             } else if (sym == '3') {
                 if (open_heads[col] >= 0) {
@@ -483,6 +525,7 @@ static SimError parse_measure(Chart *out, const char *begin, const char *end,
                             : sym == 'L' ? NOTE_KIND_LIFT
                                          : NOTE_KIND_MINE;
                 note->keysound_index = keysound;
+                note->note_type = note_type;
             } else if (sym == 'K') {
                 SimError err = append_keysound_event(out, beat, keysound);
 

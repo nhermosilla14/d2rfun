@@ -10,6 +10,8 @@
 #define ASSET_FONT_ASCENT 39
 #define ASSET_FONT_DESCENT 11
 #define ASSET_ARROW_SIZE 64
+#define ASSET_NOTE_COLOR_COUNT 8
+#define ASSET_ARROW_COUNT 40
 #define ASSET_TILE_COUNT 6
 
 typedef struct { uint16_t x, y, w, h; } AssetTile;
