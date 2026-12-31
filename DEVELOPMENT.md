@@ -72,7 +72,9 @@ MMCE device (`mmce0:`/`mmce1:`).
 The UI artwork lives under `assets/`:
 
 - `assets/source/` holds the design references and backgrounds (`background_with_hud.jpeg`,
-  `menu_background.jpeg`, the boot `splash.jpeg`, and the original mockups).
+  `menu_background.jpeg`, the boot `splash.jpeg`, and the original mockups). The generated
+  boot splash adds a centered white `by @nhermosilla14` credit with a black outline at the
+  bottom, baked into `assets/generated/splash_bg.bin`.
 - `assets/fonts/Montserrat-BlackItalic.ttf` is the display font, distributed under the SIL
   Open Font License (`assets/fonts/OFL.txt`).
 - `assets/generated/*.bin` contains the raw texture data (power-of-two tiled

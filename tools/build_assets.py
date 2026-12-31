@@ -34,6 +34,7 @@ BG_TILES = (
 FONT_PATH = REPO / "assets" / "fonts" / "Montserrat-BlackItalic.ttf"
 FONT_REF_SIZE = 40
 FONT_ATLAS_W = 512
+SPLASH_CREDIT = "by @nhermosilla14"
 
 
 def to_gs_alpha(a):
@@ -92,6 +93,17 @@ def make_backgrounds():
     left = max(0, (splash_src.width - crop_w) // 2)
     splash_src = splash_src.crop((left, 0, left + crop_w, splash_src.height))
     splash = splash_src.resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
+    splash_draw = ImageDraw.Draw(splash)
+    splash_font = ImageFont.truetype(str(FONT_PATH), 22)
+    splash_draw.text(
+        (WIDTH // 2, HEIGHT - 16),
+        SPLASH_CREDIT,
+        font=splash_font,
+        anchor="ms",
+        fill=(255, 255, 255),
+        stroke_width=2,
+        stroke_fill=(0, 0, 0),
+    )
 
     stage.save(PREVIEW / "preview_stage.png")
     menu.save(PREVIEW / "preview_menu.png")
