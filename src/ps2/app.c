@@ -1,5 +1,6 @@
 #include <stddef.h>
 #include <stdio.h>
+#include <string.h>
 
 #include <kernel.h>
 #include <timer.h>
@@ -27,6 +28,7 @@ static int g_chart_count;
 static int g_difficulty_selected;
 static Gameplay g_gameplay;
 static float g_lane_flash[SIM_LANES];
+static uint8_t g_autoplay_flashed[CHART_MAX_NOTES];
 static uint8_t g_hold_outcome[SIM_LANES];
 static float g_hold_flash[SIM_LANES];
 static float g_mine_flash[SIM_LANES];
@@ -160,6 +162,7 @@ static void start_song(const SongEntry *song, Chart *chart)
             audio_pause();
         }
         gameplay_init(&g_gameplay, chart);
+        memset(g_autoplay_flashed, 0, sizeof(g_autoplay_flashed));
         for (int lane = 0; lane < SIM_LANES; lane++) {
             g_lane_flash[lane] = -1000.0f;
         }
@@ -387,6 +390,25 @@ static void update_pause_menu(uint32_t pressed)
     }
 }
 
+/* Autoplay judges notes directly, so detect newly judged non-Miss notes to
+ * give their lanes the same receptor hit flash as manual presses/releases. */
+static void record_autoplay_hits(const Chart *chart, float now)
+{
+    for (int i = 0; i < chart->note_count; i++) {
+        const Note *note = &chart->notes[i];
+
+        if (g_autoplay_flashed[i] || note->lane >= SIM_LANES) {
+            continue;
+        }
+        if (note->state < (uint8_t)(JUDGE_MARVELOUS + 1) ||
+            note->state > (uint8_t)(JUDGE_BOO + 1)) {
+            continue;
+        }
+        g_autoplay_flashed[i] = 1;
+        g_lane_flash[note->lane] = now;
+    }
+}
+
 static void update_gameplay(uint32_t pressed, uint32_t held, uint32_t released)
 {
     static const uint32_t lane_bits[SIM_LANES] = {
@@ -437,6 +459,7 @@ static void update_gameplay(uint32_t pressed, uint32_t held, uint32_t released)
         uint32_t autoplay_input = 0;
 
         gameplay_autoplay(&g_gameplay, chart, now, &autoplay_lanes);
+        record_autoplay_hits(chart, now);
         for (lane = 0; lane < SIM_LANES; lane++) {
             if (autoplay_lanes & (uint8_t)(1u << lane)) {
                 lane_mask |= (uint8_t)(1u << lane);
@@ -453,7 +476,7 @@ static void update_gameplay(uint32_t pressed, uint32_t held, uint32_t released)
 
             if (judgement == GAMEPLAY_MINE_HIT_RESULT) {
                 g_mine_flash[lane] = now;
-            } else if (judgement >= 0) {
+            } else if (judgement >= 0 && judgement != JUDGE_MISS) {
                 g_lane_flash[lane] = now;
             }
         }
@@ -461,7 +484,7 @@ static void update_gameplay(uint32_t pressed, uint32_t held, uint32_t released)
     for (lane = 0; lane < SIM_LANES; lane++) {
         if (released & lane_bits[lane]) {
             int judgement = gameplay_release(&g_gameplay, chart, lane, now);
-            if (judgement >= 0) {
+            if (judgement >= 0 && judgement != JUDGE_MISS) {
                 g_lane_flash[lane] = now;
             }
         }
@@ -472,7 +495,9 @@ static void update_gameplay(uint32_t pressed, uint32_t held, uint32_t released)
             break;
         }
         for (int i = 0; i < count; i++) {
-            g_lane_flash[events[i].lane] = events[i].judgement_time;
+            if (events[i].judgement != JUDGE_MISS) {
+                g_lane_flash[events[i].lane] = events[i].judgement_time;
+            }
         }
     }
     {

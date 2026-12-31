@@ -86,11 +86,15 @@
 #define LANE_WIDTH 76
 #define ARROW_INSET 6
 #define ARROW_SIZE ASSET_ARROW_SIZE
+#define NOTE_COLOR_COUNT ASSET_NOTE_COLOR_COUNT
+#define ARROW_NOTE_FIRST SIM_LANES
+#define ARROW_FLASH_FIRST (ARROW_NOTE_FIRST + SIM_LANES * NOTE_COLOR_COUNT)
+#define ARROW_TEXTURE_COUNT (ARROW_FLASH_FIRST + SIM_LANES)
 #define RECEPTOR_Y 78
 #define PLAYFIELD_TOP 66
 #define PLAYFIELD_BOTTOM 419
 #define SCROLL_SPEED 300.0f
-#define RECEPTOR_FLASH_SEC 0.15f
+#define RECEPTOR_FLASH_SEC 0.20f
 #define JUDGEMENT_FLASH_SEC 0.4f
 #define HOLD_JUDGEMENT_FLASH_SEC 0.5f
 #define JUDGEMENT_Y 143
@@ -138,9 +142,10 @@ enum {
 };
 
 static GSGLOBAL *g_gs;
-static GSTEXTURE g_bg_tex[2][ASSET_TILE_COUNT];
+static GSTEXTURE g_bg_tex[ASSET_TILE_COUNT];
 static GSTEXTURE g_splash_tex[ASSET_TILE_COUNT];
-static GSTEXTURE g_arrow_tex[SIM_LANES * 2];
+static GSTEXTURE g_arrow_tex[ARROW_TEXTURE_COUNT];
+static int g_bg_loaded = -1;
 
 static u64 to_rgbaq(u32 color)
 {
@@ -155,10 +160,32 @@ static u64 tex_full_color(void)
     return GS_SETREG_RGBAQ(0x80, 0x80, 0x80, 0x80, 0);
 }
 
-/* Ghosted translucent tint for decorative fake arrows. */
+/* Neutral white modulation and vertex alpha for overlays. Alpha is 0..0x80. */
+static u64 white_alpha_color(int alpha)
+{
+    if (alpha < 0) {
+        alpha = 0;
+    }
+    if (alpha > 0x80) {
+        alpha = 0x80;
+    }
+    return GS_SETREG_RGBAQ(0x80, 0x80, 0x80, (u8)alpha, 0);
+}
+
+/* Ghosted translucent modulation that keeps the timing color visible. */
 static u64 fake_note_color(void)
 {
-    return GS_SETREG_RGBAQ(0x50, 0x48, 0x68, 0x40, 0);
+    return white_alpha_color(0x40);
+}
+
+static int note_arrow_index(uint8_t lane, uint8_t note_type)
+{
+    int color = note_type;
+
+    if (color >= NOTE_COLOR_COUNT) {
+        color = NOTE_COLOR_COUNT - 1;
+    }
+    return ARROW_NOTE_FIRST + (int)lane * NOTE_COLOR_COUNT + color;
 }
 
 static void draw_solid(float x1, float y1, float x2, float y2, u32 color)
@@ -340,7 +367,7 @@ static void assign_background_tiles(int bg)
     for (i = 0; i < ASSET_TILE_COUNT; i++) {
         const AssetTile *tile = &ASSET_BG_TILES[i];
 
-        g_bg_tex[bg][i].Mem = (u32 *)(src + offset);
+        g_bg_tex[i].Mem = (u32 *)(src + offset);
         offset += (size_t)tile->w * (size_t)tile->h * 2;
     }
 }
@@ -349,10 +376,22 @@ static void draw_background(int bg)
 {
     int i;
 
+    /* Both background sets cannot stay in VRAM alongside all arrow sprites,
+     * so upload the selected set when the screen switches. */
+    if (g_bg_loaded != bg) {
+        GSTEXTURE *items[ASSET_TILE_COUNT];
+
+        assign_background_tiles(bg);
+        for (i = 0; i < ASSET_TILE_COUNT; i++) {
+            items[i] = &g_bg_tex[i];
+        }
+        ps2_texture_upload_batch(items, ASSET_TILE_COUNT);
+        g_bg_loaded = bg;
+    }
     for (i = 0; i < ASSET_TILE_COUNT; i++) {
         const AssetTile *tile = &ASSET_BG_TILES[i];
 
-        gsKit_prim_sprite_texture(g_gs, &g_bg_tex[bg][i], (float)tile->x,
+        gsKit_prim_sprite_texture(g_gs, &g_bg_tex[i], (float)tile->x,
                                   (float)tile->y, 0.0f, 0.0f,
                                   (float)(tile->x + tile->w),
                                   (float)(tile->y + tile->h), (float)tile->w,
@@ -387,10 +426,10 @@ void render_init_assets(void)
     /* Reuse the texture arena; pre-boot splash tiles are no longer needed
      * once their pixels are in the displayed framebuffer. */
     g_gs->CurrentPointer = g_gs->TexturePointer;
-    for (index = 0; index < ASSET_TILE_COUNT * 2; index++) {
-        GSTEXTURE *tex =
-            &g_bg_tex[index / ASSET_TILE_COUNT][index % ASSET_TILE_COUNT];
-        const AssetTile *tile = &ASSET_BG_TILES[index % ASSET_TILE_COUNT];
+    g_bg_loaded = -1;
+    for (index = 0; index < ASSET_TILE_COUNT; index++) {
+        GSTEXTURE *tex = &g_bg_tex[index];
+        const AssetTile *tile = &ASSET_BG_TILES[index];
 
         memset(tex, 0, sizeof(*tex));
         tex->Width = tile->w;
@@ -402,7 +441,7 @@ void render_init_assets(void)
             GSKIT_ALLOC_USERBUFFER);
     }
 
-    for (index = 0; index < SIM_LANES * 2; index++) {
+    for (index = 0; index < ARROW_TEXTURE_COUNT; index++) {
         GSTEXTURE *tex = &g_arrow_tex[index];
 
         memset(tex, 0, sizeof(*tex));
@@ -420,20 +459,19 @@ void render_init_assets(void)
     font_init(g_gs);
 
     {
-        GSTEXTURE *items[SIM_LANES * 2 + 1 + ASSET_TILE_COUNT * 2];
+        GSTEXTURE *items[ARROW_TEXTURE_COUNT + 1 + ASSET_TILE_COUNT];
         int count = 0;
 
-        for (index = 0; index < SIM_LANES * 2; index++) {
+        for (index = 0; index < ARROW_TEXTURE_COUNT; index++) {
             items[count++] = &g_arrow_tex[index];
         }
         items[count++] = font_texture();
         assign_background_tiles(BG_MENU);
-        assign_background_tiles(BG_STAGE);
-        for (index = 0; index < ASSET_TILE_COUNT * 2; index++) {
-            items[count++] =
-                &g_bg_tex[index / ASSET_TILE_COUNT][index % ASSET_TILE_COUNT];
+        for (index = 0; index < ASSET_TILE_COUNT; index++) {
+            items[count++] = &g_bg_tex[index];
         }
         ps2_texture_upload_batch(items, count);
+        g_bg_loaded = BG_MENU;
     }
 }
 
@@ -1099,22 +1137,34 @@ void render_gameplay(const char *title, const Chart *chart, const Gameplay *play
         }
     }
 
-    /* Receptors. */
+    /* Receptors: grey base, held overlay and white hit flash. */
     for (lane = 0; lane < SIM_LANES; lane++) {
         int x = LANE_FIRST_X + ARROW_INSET + lane * LANE_WIDTH;
-        int lit = (held & g_lane_bits[lane]) != 0;
+        float center_x = (float)x + (float)ARROW_SIZE * 0.5f;
 
-        if (lane_flash && now - lane_flash[lane] <= RECEPTOR_FLASH_SEC) {
-            lit = 1;
-        }
-        if (lit) {
-            draw_texture(&g_arrow_tex[SIM_LANES + lane], (float)x,
+        draw_texture(&g_arrow_tex[lane], (float)x, (float)RECEPTOR_Y,
+                     (float)ARROW_SIZE, (float)ARROW_SIZE, tex_full_color());
+        if ((held & g_lane_bits[lane]) != 0) {
+            draw_texture(&g_arrow_tex[ARROW_FLASH_FIRST + lane], (float)x,
                          (float)RECEPTOR_Y, (float)ARROW_SIZE,
-                         (float)ARROW_SIZE, tex_full_color());
-        } else {
-            draw_texture(&g_arrow_tex[lane], (float)x, (float)RECEPTOR_Y,
-                         (float)ARROW_SIZE, (float)ARROW_SIZE,
-                         tex_full_color());
+                         (float)ARROW_SIZE, white_alpha_color(0x20));
+        }
+        if (lane_flash) {
+            float elapsed = now - lane_flash[lane];
+
+            if (elapsed >= 0.0f && elapsed <= RECEPTOR_FLASH_SEC) {
+                float t = elapsed / RECEPTOR_FLASH_SEC;
+                float size = (float)ARROW_SIZE * (1.0f + 0.25f * t);
+                int alpha = (int)((1.0f - t) * 128.0f + 0.5f);
+
+                if (alpha > 0) {
+                    draw_texture(
+                        &g_arrow_tex[ARROW_FLASH_FIRST + lane],
+                        center_x - size * 0.5f,
+                        receptor_center_y - size * 0.5f, size, size,
+                        white_alpha_color(alpha));
+                }
+            }
         }
     }
 
@@ -1146,17 +1196,17 @@ void render_gameplay(const char *title, const Chart *chart, const Gameplay *play
                 if (note->time < timeline) {
                     continue;
                 }
-                draw_texture_clipped(&g_arrow_tex[SIM_LANES + note->lane],
-                                     (float)x, y, (float)ARROW_SIZE,
-                                     (float)PLAYFIELD_TOP,
-                                     (float)PLAYFIELD_BOTTOM,
-                                     fake_note_color());
+                draw_texture_clipped(
+                    &g_arrow_tex[note_arrow_index(note->lane,
+                                                  note->note_type)],
+                    (float)x, y, (float)ARROW_SIZE, (float)PLAYFIELD_TOP,
+                    (float)PLAYFIELD_BOTTOM, fake_note_color());
                 continue;
             }
-            draw_texture_clipped(&g_arrow_tex[SIM_LANES + note->lane],
-                                 (float)x, y, (float)ARROW_SIZE,
-                                 (float)PLAYFIELD_TOP,
-                                 (float)PLAYFIELD_BOTTOM, tex_full_color());
+            draw_texture_clipped(
+                &g_arrow_tex[note_arrow_index(note->lane, note->note_type)],
+                (float)x, y, (float)ARROW_SIZE, (float)PLAYFIELD_TOP,
+                (float)PLAYFIELD_BOTTOM, tex_full_color());
             if (note->kind == NOTE_KIND_LIFT) {
                 draw_lift_marker((float)x, y);
             }

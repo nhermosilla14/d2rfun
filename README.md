@@ -125,8 +125,12 @@ notes are not judged until the song starts, so songs whose first notes land righ
 beginning are still playable. During the countdown, Start opens the pause menu (to
 resume, restart or exit), and Select opens Settings.
 
-Arrows scroll toward the receptors at the top of the screen. Hit each arrow when it reaches
-its receptor:
+Arrows scroll toward the grey receptors at the top of the screen. The built-in default
+noteskin colors moving arrow notes by their beat quantization: 4th red-orange, 8th blue,
+12th green, 16th yellow, 24th purple, 32nd teal, 48th pink, and 64th/192nd olive-grey
+(192nd notes use the last color). Taps, hold/roll heads, lifts and fakes use their timing
+color; hold/roll bodies, lift chevrons, mine markers and keysound-only events keep their
+own styling, and fakes remain ghosted. Hit each arrow when it reaches its receptor:
 
 | Judgement | Timing window | Point weight | Gauge |
 | --- | --- | --- | --- |
@@ -148,8 +152,11 @@ Empty presses that hit no pending note are ignored and cost nothing.
 Combo continues when a row is Great or better, adding every note in a chord to the combo,
 and resets when a row is Good, Boo or Miss. A separate full-combo flag starts true and is
 cleared when a row is judged Good, Boo or Miss (or a hold/roll is Let Go); the results
-screen shows FULL COMBO when it survives. Receptors brighten while their lane is held or
-was just hit, and a judgement flash appears in the middle of the screen.
+screen shows FULL COMBO when it survives. Hitting a note (Marvelous through Boo, including
+lifts) flashes a white silhouette over that lane's grey receptor that expands slightly and
+fades over about 0.2 s. Active hold/roll lanes show a subtle white receptor highlight,
+while automatic misses and mine hits do not trigger the hit flash. A judgement flash
+appears in the middle of the screen.
 
 Holds (`2` head, `3` tail) look like a normal arrow with a silver/grey body and a tapered
 tail cap. Step on the head inside its normal timing window, then keep the lane held until
@@ -187,7 +194,8 @@ song) without changing score, combo, full combo, tap counts or notes judged. Let
 mine pass the 0.090 s window resolves it as avoided with no effect. Mines in different
 lanes are independent and autoplay avoids them.
 
-Fakes (`F`) are ghosted translucent arrows that scroll past the receptor as decoration.
+Fakes (`F`) are ghosted translucent arrows (still showing their timing color) that scroll
+past the receptor as decoration.
 They are never judged, scored or counted in combos, tap counts, scoring units or finishing,
 pressing near them does nothing, and autoplay ignores them. `K` auto-keysound events and
 keysound indices are metadata only; they draw nothing and have no gameplay effect.

@@ -78,6 +78,15 @@ The UI artwork lives under `assets/`:
 - `assets/generated/*.bin` contains the raw texture data (power-of-two tiled
   menu/stage/splash backgrounds in 16-bit color, RGBA arrows extracted from the design, and
   the bitmap font atlas) that `src/ps2/assets_blob.S` embeds into `d2r.elf`.
+- `assets/generated/arrows.bin` holds 40 64x64 CT32 arrow sprites: indices 0..3 are the
+  grey receptors (left/down/up/right), 4 + lane*8 + color are the timing-colored note
+  arrows for the four lanes and the eight StepMania default denominator colors (4th
+  `224,48,16`; 8th `0,104,224`; 12th `88,224,16`; 16th `224,192,0`; 24th `112,0,224`;
+  32nd `0,224,128`; 48th `224,0,96`; 64th/192nd `112,144,96`), and indices 36..39 are
+  white hit-flash silhouettes. `src/ps2/assets_meta.h` exports `ASSET_ARROW_SIZE`,
+  `ASSET_NOTE_COLOR_COUNT` (8) and `ASSET_ARROW_COUNT` (40). The generator's
+  `build/asset-previews/preview_arrows.png` montage shows the grey receptors, flashes and
+  full palette grid.
 - `src/ps2/font.c` renders antialiased text from the embedded font atlas;
   `src/ps2/texupload.c` uploads the textures into GS VRAM at boot.
 - `docs/screenshots/` holds README captures.
@@ -126,7 +135,10 @@ make test
 then runs the Python unittest suite.
 
 - `tests/host/test_simfile.c` covers the simfile parser and beat-to-time mapping: metadata,
-  `#MUSIC` basename, offset sign, BPM segments, stops, row counts, chords, sustained-note
+  `#MUSIC` basename, offset sign, BPM segments, stops, row counts, note quantization types
+  (`Note.note_type`) for 4/8/12/16/24/32/48/64/192-row measures, mixed measures and
+  multi-measure offsets, odd-row/192nd classification, all note kinds and multi-chart
+  parsing, chords, sustained-note
   parsing (`2`/`4` heads and `3` tails across rows/measures/BPM/stops, shared hold/roll
   tails, lane open-head replacement, unmatched `3` and dropped unclosed heads, in-place
   compaction order, `skipped_symbols`), fake, lift and mine note parsing/order/limits,
@@ -219,7 +231,7 @@ separate from the desktop. It needs `xvfb-run`/`Xvfb` and Mesa software GL. The 
 `D2R_E2E_RENDERER` environment variable appends a `[EmuCore/GS] Renderer` override to the
 per-scenario PCSX2 config.
 
-`make test-e2e` uses `.venv/bin/python` when it exists. By default it runs fifteen scenarios
+`make test-e2e` uses `.venv/bin/python` when it exists. By default it runs sixteen scenarios
 in order, each with its own FAT32 USB image and `D2R/TEST.TXT` pointing at a scenario in
 the game:
 
@@ -283,6 +295,14 @@ the game:
   `marvelous=6`, all other tap counts 0, `holds=0`, `held=0`, `letgo=0`, `missed=0`,
   `full_combo=1`, `mines=1`, `mine_hits=0`, `mines_avoided=1`, `lifts=1`, `lift_hits=1`
   and `fakes=1`.
+- `noteskin`: stages an unconverted `Noteskin` folder with a 10 s 48 kHz WAV and a 240 BPM
+  Easy chart whose measures have 4, 8, 12, 16, 24, 32, 48 and 64 rows, with a note at row 1
+  of each measure (4th through 64th timing across all four lanes) plus a hold (`2`/`3`),
+  lift (`L`), fake (`F`) and mine (`M`); autoplay reaches results and the test asserts the
+  song list (`songs=1 titles=Noteskin`), difficulty (`Easy:2 selected=0`), gameplay and
+  exact results: `score=100000000`, `max_combo=10`, `marvelous=10`, other judgements 0,
+  `holds=1`, `held=1`, `full_combo=1`, `mines=1`, `mine_hits=0`, `mines_avoided=1`,
+  `lifts=1`, `lift_hits=1` and `fakes=1`.
 - `pause`: autoplays `Alpha`, waits for the song clock to pass 0.5 s (after the countdown),
   opens the pause menu with Start, verifies the song clock is frozen while paused, resumes and checks the clock advances, pauses again and selects
   Restart to check the clock resets near zero, then pauses again and selects Exit to return
@@ -352,7 +372,7 @@ src/ps2/render.c/.h        gsKit init, tiled backgrounds, arrows and all game sc
 src/ps2/font.c/.h          TTF-derived bitmap font atlas rendering
 src/ps2/texupload.c/.h     batched GS VRAM texture uploader
 src/ps2/assets_blob.S      embeds generated UI textures with .incbin
-src/ps2/assets_meta.h      generated font metrics and background tile layout
+src/ps2/assets_meta.h      generated font metrics, background tiles and arrow layout/palette counts
 assets/source/             design references, backgrounds and boot splash artwork
 assets/fonts/              Montserrat Black Italic and its OFL license
 assets/generated/          generated embedded texture binaries

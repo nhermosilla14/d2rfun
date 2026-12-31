@@ -306,6 +306,256 @@ static void test_row_counts(void)
     }
 }
 
+typedef struct {
+    int row;
+    const char *cells;
+} MeasureEntry;
+
+static void append_measure(char *buf, size_t size, size_t *used, int rows,
+                           const MeasureEntry *entries, int entry_count)
+{
+    for (int i = 0; i < rows; i++) {
+        const char *cells = "0000";
+        for (int k = 0; k < entry_count; k++) {
+            if (entries[k].row == i) {
+                cells = entries[k].cells;
+                break;
+            }
+        }
+        *used += (size_t)snprintf(buf + *used, size - *used, "%s%s", cells,
+                                  i + 1 < rows ? "\n" : "");
+    }
+}
+
+static void test_note_quantization_row_counts(void)
+{
+    static char text[8192];
+    static const uint8_t types_4[] = {
+        NOTE_TYPE_4TH, NOTE_TYPE_4TH, NOTE_TYPE_4TH, NOTE_TYPE_4TH
+    };
+    static const uint8_t types_8[] = {
+        NOTE_TYPE_4TH, NOTE_TYPE_8TH, NOTE_TYPE_4TH, NOTE_TYPE_8TH,
+        NOTE_TYPE_4TH, NOTE_TYPE_8TH, NOTE_TYPE_4TH, NOTE_TYPE_8TH
+    };
+    static const uint8_t types_12[] = {
+        NOTE_TYPE_4TH, NOTE_TYPE_12TH, NOTE_TYPE_12TH
+    };
+    static const uint8_t types_16[] = {
+        NOTE_TYPE_4TH, NOTE_TYPE_16TH, NOTE_TYPE_8TH, NOTE_TYPE_16TH
+    };
+    static const uint8_t types_24[] = {
+        NOTE_TYPE_4TH, NOTE_TYPE_24TH, NOTE_TYPE_12TH, NOTE_TYPE_8TH,
+        NOTE_TYPE_12TH, NOTE_TYPE_24TH
+    };
+    static const uint8_t types_32[] = {
+        NOTE_TYPE_4TH, NOTE_TYPE_32ND, NOTE_TYPE_16TH, NOTE_TYPE_32ND,
+        NOTE_TYPE_8TH, NOTE_TYPE_32ND, NOTE_TYPE_16TH, NOTE_TYPE_32ND
+    };
+    static const uint8_t types_48[] = {
+        NOTE_TYPE_4TH, NOTE_TYPE_48TH, NOTE_TYPE_24TH, NOTE_TYPE_16TH,
+        NOTE_TYPE_12TH, NOTE_TYPE_48TH, NOTE_TYPE_8TH, NOTE_TYPE_48TH,
+        NOTE_TYPE_12TH, NOTE_TYPE_16TH, NOTE_TYPE_24TH, NOTE_TYPE_48TH
+    };
+    static const uint8_t types_64[] = {
+        NOTE_TYPE_4TH, NOTE_TYPE_64TH, NOTE_TYPE_32ND, NOTE_TYPE_64TH,
+        NOTE_TYPE_16TH, NOTE_TYPE_64TH, NOTE_TYPE_32ND, NOTE_TYPE_64TH,
+        NOTE_TYPE_8TH, NOTE_TYPE_64TH, NOTE_TYPE_32ND, NOTE_TYPE_64TH,
+        NOTE_TYPE_16TH, NOTE_TYPE_64TH, NOTE_TYPE_32ND, NOTE_TYPE_64TH
+    };
+    static const struct {
+        int rows;
+        const uint8_t *types;
+        int period;
+    } cases[] = {
+        { 4, types_4, 4 },   { 8, types_8, 8 },   { 12, types_12, 3 },
+        { 16, types_16, 4 }, { 24, types_24, 6 }, { 32, types_32, 8 },
+        { 48, types_48, 12 }, { 64, types_64, 16 }
+    };
+    static const struct {
+        int row;
+        uint8_t type;
+    } rows_192[] = {
+        { 0, NOTE_TYPE_4TH },  { 1, NOTE_TYPE_192ND },
+        { 2, NOTE_TYPE_192ND }, { 3, NOTE_TYPE_64TH },
+        { 4, NOTE_TYPE_48TH }, { 6, NOTE_TYPE_32ND },
+        { 8, NOTE_TYPE_24TH }, { 12, NOTE_TYPE_16TH },
+        { 16, NOTE_TYPE_12TH }, { 24, NOTE_TYPE_8TH },
+        { 48, NOTE_TYPE_4TH }, { 96, NOTE_TYPE_4TH },
+        { 191, NOTE_TYPE_192ND }
+    };
+
+    for (size_t k = 0; k < sizeof cases / sizeof cases[0]; k++) {
+        int rows = cases[k].rows;
+
+        build_rows_chart(text, sizeof text, rows);
+        CHECK(parse_str(text, &chart) == SIM_OK);
+        CHECK(chart.note_count == rows);
+        for (int i = 0; i < rows; i++) {
+            CHECK(chart.notes[i].note_type ==
+                  cases[k].types[i % cases[k].period]);
+        }
+    }
+
+    build_rows_chart(text, sizeof text, 192);
+    CHECK(parse_str(text, &chart) == SIM_OK);
+    CHECK(chart.note_count == 192);
+    for (int i = 0; i < 192; i++) {
+        CHECK(chart.notes[i].note_type <= NOTE_TYPE_192ND);
+    }
+    for (size_t k = 0; k < sizeof rows_192 / sizeof rows_192[0]; k++) {
+        CHECK(chart.notes[rows_192[k].row].note_type == rows_192[k].type);
+    }
+
+    /* Odd 5-row measures snap to 192nd positions; only beat 0 is a 4th. */
+    build_rows_chart(text, sizeof text, 5);
+    CHECK(parse_str(text, &chart) == SIM_OK);
+    CHECK(chart.note_count == 5);
+    CHECK(chart.notes[0].note_type == NOTE_TYPE_4TH);
+    for (int i = 1; i < 5; i++) {
+        CHECK(chart.notes[i].note_type == NOTE_TYPE_192ND);
+    }
+}
+
+static void test_note_quantization_mixed_measures(void)
+{
+    static char text[8192];
+    static const int row_counts[] = { 4, 8, 12, 16, 24, 32, 48, 64, 192 };
+    static const int lanes[] = { 0, 1, 2, 3, 0, 1, 2, 3, 0 };
+    static const uint8_t expected[] = {
+        NOTE_TYPE_4TH, NOTE_TYPE_8TH, NOTE_TYPE_12TH, NOTE_TYPE_16TH,
+        NOTE_TYPE_24TH, NOTE_TYPE_32ND, NOTE_TYPE_48TH, NOTE_TYPE_64TH,
+        NOTE_TYPE_192ND
+    };
+    size_t used = 0;
+    float beat = 0.0f;
+
+    used += (size_t)snprintf(text + used, sizeof text - used,
+                             "#TITLE:t;#MUSIC:m.ogg;#BPMS:0=120;%s\n",
+                             NOTES_FIELD);
+    for (size_t k = 0; k < sizeof row_counts / sizeof row_counts[0]; k++) {
+        char cells[5] = "0000";
+        MeasureEntry entry;
+
+        cells[lanes[k]] = '1';
+        entry.row = 1;
+        entry.cells = cells;
+        if (k > 0) {
+            used += (size_t)snprintf(text + used, sizeof text - used, ",\n");
+        }
+        append_measure(text, sizeof text, &used, row_counts[k], &entry, 1);
+    }
+    snprintf(text + used, sizeof text - used, ";");
+
+    CHECK(parse_str(text, &chart) == SIM_OK);
+    CHECK(chart.note_count == (int)(sizeof expected / sizeof expected[0]));
+    for (size_t k = 0; k < sizeof expected / sizeof expected[0]; k++) {
+        float note_beat = beat + 4.0f / (float)row_counts[k];
+
+        CHECK(chart.notes[k].lane == (uint8_t)lanes[k]);
+        CHECK(chart.notes[k].note_type == expected[k]);
+        CHECK_NEAR(chart.notes[k].time, note_beat * 0.5f, 1e-5f);
+        beat += 4.0f;
+    }
+}
+
+static void test_note_quantization_all_kinds(void)
+{
+    static char text[8192];
+    static const MeasureEntry measure0[] = {
+        { 0, "1000" }, /* tap at beat 0: 4th */
+        { 1, "F000" }, /* fake at row 1 of 64: 64th */
+        { 2, "0M00" }, /* mine at row 2 of 64: 32nd */
+        { 4, "00L0" }, /* lift at row 4 of 64: 16th */
+        { 8, "0002" }  /* hold head at row 8 of 64: 8th */
+    };
+    static const MeasureEntry measure1[] = {
+        { 0, "0003" }, /* hold tail */
+        { 1, "4000" }  /* roll head at row 1 of 12: 12th */
+    };
+    static const MeasureEntry measure2[] = {
+        { 0, "3000" }, /* roll tail */
+        { 1, "K000" }  /* keysound-only event */
+    };
+    size_t used = 0;
+
+    used += (size_t)snprintf(text + used, sizeof text - used,
+                             "#TITLE:t;#MUSIC:m.ogg;#BPMS:0=120;%s\n",
+                             NOTES_FIELD);
+    append_measure(text, sizeof text, &used, 64, measure0,
+                   (int)(sizeof measure0 / sizeof measure0[0]));
+    used += (size_t)snprintf(text + used, sizeof text - used, ",\n");
+    append_measure(text, sizeof text, &used, 12, measure1,
+                   (int)(sizeof measure1 / sizeof measure1[0]));
+    used += (size_t)snprintf(text + used, sizeof text - used, ",\n");
+    append_measure(text, sizeof text, &used, 4, measure2,
+                   (int)(sizeof measure2 / sizeof measure2[0]));
+    snprintf(text + used, sizeof text - used, ";");
+
+    CHECK(parse_str(text, &chart) == SIM_OK);
+    CHECK(chart.note_count == 6);
+    CHECK(chart.skipped_symbols == 0);
+
+    CHECK(chart.notes[0].kind == NOTE_KIND_TAP);
+    CHECK(chart.notes[0].lane == 0);
+    CHECK(chart.notes[0].note_type == NOTE_TYPE_4TH);
+    CHECK_NEAR(chart.notes[0].time, 0.0f, 1e-6f);
+
+    CHECK(chart.notes[1].kind == NOTE_KIND_FAKE);
+    CHECK(chart.notes[1].lane == 0);
+    CHECK(chart.notes[1].note_type == NOTE_TYPE_64TH);
+    CHECK_NEAR(chart.notes[1].time, 0.03125f, 1e-6f);
+
+    CHECK(chart.notes[2].kind == NOTE_KIND_MINE);
+    CHECK(chart.notes[2].lane == 1);
+    CHECK(chart.notes[2].note_type == NOTE_TYPE_32ND);
+    CHECK_NEAR(chart.notes[2].time, 0.0625f, 1e-6f);
+
+    CHECK(chart.notes[3].kind == NOTE_KIND_LIFT);
+    CHECK(chart.notes[3].lane == 2);
+    CHECK(chart.notes[3].note_type == NOTE_TYPE_16TH);
+    CHECK_NEAR(chart.notes[3].time, 0.125f, 1e-6f);
+
+    CHECK(chart.notes[4].kind == NOTE_KIND_HOLD);
+    CHECK(chart.notes[4].lane == 3);
+    CHECK(chart.notes[4].note_type == NOTE_TYPE_8TH);
+    CHECK_NEAR(chart.notes[4].time, 0.25f, 1e-6f);
+    CHECK_NEAR(chart.notes[4].end_time, 2.0f, 1e-6f);
+
+    CHECK(chart.notes[5].kind == NOTE_KIND_ROLL);
+    CHECK(chart.notes[5].lane == 0);
+    CHECK(chart.notes[5].note_type == NOTE_TYPE_12TH);
+    CHECK_NEAR(chart.notes[5].time, 13.0f / 6.0f, 1e-5f);
+    CHECK_NEAR(chart.notes[5].end_time, 4.0f, 1e-6f);
+
+    CHECK(chart.keysound_event_count == 1);
+    CHECK(chart.keysound_events[0].index == -1);
+    CHECK_NEAR(chart.keysound_events[0].time, 4.5f, 1e-6f);
+}
+
+static void test_note_quantization_multichart(void)
+{
+    const char *text =
+        "#TITLE:t;#MUSIC:m.ogg;#BPMS:0=120;"
+        "#NOTES:dance-single::Easy:2:0,0,0,0,0:\n"
+        "0000\n1000\n0000\n0000\n0000\n0000\n0000\n0000\n;\n"
+        "#NOTES:dance-single::Hard:5:0,0,0,0,0:\n"
+        "0000\n0010\n0000\n0000\n0000\n0000\n0000\n0000\n0000\n0000\n"
+        "0000\n0000\n;";
+    static Chart charts[2];
+    int count = 0;
+
+    CHECK(parse_str(text, &chart) == SIM_OK);
+    CHECK(chart.note_count == 1);
+    CHECK(chart.notes[0].note_type == NOTE_TYPE_8TH);
+    CHECK(sim_parse_charts(text, strlen(text), charts, 2, &count) == SIM_OK);
+    CHECK(count == 2);
+    CHECK(strcmp(charts[0].difficulty, "Easy") == 0);
+    CHECK(charts[0].notes[0].note_type == NOTE_TYPE_8TH);
+    CHECK(strcmp(charts[1].difficulty, "Hard") == 0);
+    CHECK(charts[1].notes[0].note_type == NOTE_TYPE_12TH);
+    CHECK(charts[1].notes[0].lane == 2);
+}
+
 static void test_chords_and_lanes(void)
 {
     const char *text =
@@ -1542,6 +1792,14 @@ int main(void)
     run_test("multiple_charts_ordering_and_metadata",
              test_multiple_charts_ordering_and_metadata);
     run_test("multiple_charts_limit", test_multiple_charts_limit);
+    run_test("note_quantization_row_counts",
+             test_note_quantization_row_counts);
+    run_test("note_quantization_mixed_measures",
+             test_note_quantization_mixed_measures);
+    run_test("note_quantization_all_kinds",
+             test_note_quantization_all_kinds);
+    run_test("note_quantization_multichart",
+             test_note_quantization_multichart);
 
     printf("%d tests run, %d failures\n", tests_run, failures);
     return failures == 0 ? 0 : 1;
